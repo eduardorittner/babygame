@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Builds assets/character.gltf (+ character.bin): the player model, a
-calico kitten with a flower crown (an original design).
+kitten with pink patches and a flower crown (an original design).
 
 Standard library only, so anyone can regenerate it. The output is
 byte-for-byte reproducible: `./scripts/check.sh` regenerates it and fails
@@ -51,7 +51,8 @@ MATERIALS = {
     "flower_center": [1.00, 0.75, 0.10],
 }
 PEACH = (1.00, 0.72, 0.50)
-CALICO = (0.92, 0.36, 0.08)
+# Her markings: a rosy pink, deeper than the peach fur and the pink nose.
+PATCH = (0.95, 0.30, 0.50)
 CREAM = (1.00, 0.86, 0.68)
 
 
@@ -184,9 +185,9 @@ def on_head(x, y, lift=0.0):
 
 def head_color(point, normal):
     if near(point, on_head(LEFT_EYE[0] + 0.03, LEFT_EYE[1] + 0.03), 0.14, 0.15):
-        return CALICO
+        return PATCH
     if near(point, (-0.12, 0.6, -0.12), 0.17, 0.2):
-        return CALICO
+        return PATCH
     return PEACH
 
 
@@ -194,12 +195,12 @@ def body_color(point, normal):
     if point[2] > 0.07 and near(point, (0.0, 0.38, 0.17), 0.15, 0.1):
         return CREAM
     if near(point, (0.08, 0.5, -0.15), 0.13, 0.2):
-        return CALICO
+        return PATCH
     return PEACH
 
 
 def ear(side):
-    """A cone tilted outward; the left ear is calico, the right is peach."""
+    """A cone tilted outward; the left ear is pink, the right is peach."""
     tilt = -0.45 * side
     position = (0.24 * side, 0.52, -0.02)
     outer = transform(frustum(0.0, 0.11, 0.21, 0.015, 16), scale=(1, 1, 0.7), rotate_z=tilt, translate=position)
@@ -207,7 +208,7 @@ def ear(side):
         frustum(0.0, 0.07, 0.14, 0.01, 12), scale=(1, 1, 0.35), rotate_z=tilt,
         translate=(position[0] - 0.005 * side, position[1] + 0.01, position[2] + 0.04),
     )
-    color = CALICO if side > 0 else PEACH
+    color = PATCH if side > 0 else PEACH
     return paint(outer, lambda p, n: color), inner
 
 
