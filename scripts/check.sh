@@ -19,8 +19,8 @@ if ! command -v wasmtime >/dev/null; then
   exit 1
 fi
 
-step "assets are reproducible from tools/"
-python3 tools/make_character.py --check
+step "assets are reproducible from crates/assets"
+cargo run --locked --release -q -p babygame-assets -- --check
 
 step "format"
 cargo fmt --all --check

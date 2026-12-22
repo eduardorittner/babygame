@@ -1,0 +1,15 @@
+[package]
+name = "babygame-assets"
+description = "Generates the game's 3D models (assets/*.gltf) from code."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "make-character"
+path = "src/main.rs"
+
+[dependencies]
+# Intentionally empty: the output must be the same bytes on every machine,
+# so everything it depends on is in this crate, where it can be checked.

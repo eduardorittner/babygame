@@ -30,6 +30,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "babygame-assets"
+version = "0.1.0"
+
+[[package]]
 name = "babygame-core"
 version = "0.1.0"
 
