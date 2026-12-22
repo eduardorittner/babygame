@@ -50,7 +50,6 @@ BIN_PATH = ROOT / "assets" / "character.bin"
 MATERIALS = {
     "painted": [1.0, 1.0, 1.0],
     "nose": [0.92, 0.22, 0.42],
-    "eye": [0.02, 0.015, 0.03],
     "shine": [1.0, 1.0, 1.0],
     "mouth": [0.20, 0.06, 0.06],
     "petal_pink": [1.00, 0.55, 0.70],
@@ -65,6 +64,7 @@ PATCH = (0.95, 0.30, 0.50)
 LIGHT_PINK = (1.00, 0.62, 0.72)
 # Around the eyes, so they show up against the black fur.
 EYE_RING = (1.00, 0.80, 0.86)
+PUPIL = (0.02, 0.015, 0.03)
 
 # Mesh resolution: the edge length of the sampling grid, in meters. Thin
 # parts need a finer grid to stay round.
@@ -133,10 +133,32 @@ HEAD = smooth_union(
 )
 
 
+PUPIL_RADII = (0.062, 0.078)
+# The ring around each eye, a little bigger than the pupil, same proportions.
+EYE_RING_RADII = (0.084, 0.104)
+
+
+def face_ellipse(x, y, radii):
+    """An ellipse on the face as seen from the front, projected straight
+    back onto the head. Measured in the face's plane rather than in 3D, so
+    a pupil and its ring stay concentric even where the head curves away
+    toward the sides (3D shapes there shift, and her eyes looked crossed)."""
+    rx, ry = radii
+
+    def field(p):
+        if p[2] < 0.1:
+            return 1.0
+        dx, dy = (p[0] - x) / rx, (p[1] - y) / ry
+        return (math.sqrt(dx * dx + dy * dy) - 1.0) * min(rx, ry)
+
+    return field
+
+
 def head_part():
     surface = mesh(HEAD, (-0.5, -0.1, -0.42), (0.5, 0.82, 0.45), STEP_LARGE)
     regions = [
-        *[(ellipsoid((x, y, 0.3), (0.085, 0.1, 0.12)), EYE_RING) for x, y in EYES],
+        *[(face_ellipse(x, y, PUPIL_RADII), PUPIL) for x, y in EYES],
+        *[(face_ellipse(x, y, EYE_RING_RADII), EYE_RING) for x, y in EYES],
         # Inner ears: a smaller ear shape pushed forward shows only in front.
         (ear_shape(1, shrink=0.045, forward=0.05), LIGHT_PINK),
         (ear_shape(-1, shrink=0.045, forward=0.05), LIGHT_PINK),
@@ -156,11 +178,10 @@ def on_face(x, y):
 
 
 def face_details():
-    pupils, shines = [], []
+    shines = []
     for x, y in EYES:
-        surface = on_face(x, y)
-        pupils.append(sphere((x, y, surface[2] - 0.01), (0.062, 0.078, 0.03), 8, 14))
-        shines.append(sphere((x + 0.022, y + 0.03, surface[2] + 0.017), (0.022, 0.022, 0.01), 4, 8))
+        spot = on_face(x + 0.022, y + 0.03)
+        shines.append(sphere((spot[0], spot[1], spot[2] + 0.004), (0.022, 0.022, 0.01), 4, 8))
     nose = on_face(0.0, 0.255)
     beads = []
     for side in (-1, 1):
@@ -170,7 +191,6 @@ def face_details():
             y = 0.185 - 0.022 * math.sin(math.pi * t)
             beads.append(sphere(on_face(x, y), (0.011, 0.011, 0.008), 3, 5))
     return [
-        ("eye", merge(*pupils)),
         ("shine", merge(*shines)),
         ("nose", sphere((0.0, nose[1], nose[2]), (0.038, 0.026, 0.022), 5, 10)),
         ("mouth", merge(*beads)),
