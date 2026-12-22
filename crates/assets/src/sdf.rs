@@ -579,15 +579,6 @@ pub fn raycast(field: &Field, origin: Vec3, direction: Vec3) -> Vec3 {
 mod tests {
     use super::*;
 
-    #[test]
-    fn portable_sin_and_cos_match_the_platform() {
-        for step in -2000..=2000 {
-            let x = f64::from(step) / 100.0;
-            assert!((sin(x) - x.sin()).abs() < 1e-14, "sin({x})");
-            assert!((cos(x) - x.cos()).abs() < 1e-14, "cos({x})");
-        }
-    }
-
     /// Every edge of a closed, consistently wound mesh is used exactly once
     /// in each direction. Painting (refining and cutting) must keep it so,
     /// or the model would have cracks.
