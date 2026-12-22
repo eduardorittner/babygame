@@ -21,8 +21,8 @@ crates/core/   babygame-core: the game. Deterministic, no dependencies, no float
   tests/           golden-hash determinism tests + seeded fault simulation
 crates/game/   babygame: the platform shell. macroquad, touch, localStorage, drawing.
 assets/        3D models in glTF 2.0 (open format, see "Models" below)
-crates/assets/ babygame-assets: generates the models in assets/ from code
 web/           index.html, storage plugin, PWA manifest, service worker, icons
+xtask/         cargo xtask assets: generates the models in assets/ from code
 scripts/       check.sh (all CI checks), build-web.sh (-> dist/), serve.sh (phone over Wi-Fi)
 ```
 
@@ -85,8 +85,8 @@ download.
 
 The player model, `assets/character.gltf`, is a black kitten with pink
 markings and a flower crown. It is generated from code by
-`crates/assets` (`cargo run --release -p babygame-assets`): the design is
-in `src/character.rs`, the mesher in `src/sdf.rs`. Each body part is one
+`cargo xtask assets`: the design is in `xtask/src/character.rs`, the
+mesher in `xtask/src/sdf.rs`. Each body part is one
 smooth surface, simple shapes melted together and meshed, so there are no
 seams where an arm meets its paw; color borders are cut into the mesh as
 clean curves. The colors are per-vertex (glTF `COLOR_0`), multiplied with
@@ -99,7 +99,7 @@ in `crates/game/src/render.rs`).
 
 The generator's output is the same bytes on every machine, and
 `./scripts/check.sh` fails if the committed files differ from it. That is
-why `src/sdf.rs` computes its own `sin` and `cos`: the platform's can
+why `xtask/src/sdf.rs` computes its own `sin` and `cos`: the platform's can
 differ in the last bit.
 
 Inspect a model outside the game:
@@ -112,7 +112,8 @@ Inspect a model outside the game:
 
 To use a model made in Blender instead, export with File > Export > glTF 2.0
 (format "glTF Separate", no textures yet), keep the part names above, then
-delete `crates/assets` and its step in `scripts/check.sh`. Models
+delete `xtask/src/character.rs`, the `assets` task, and its step in
+`scripts/check.sh`. Models
 only affect drawing: the simulation in `crates/core` never reads them.
 
 ## Commands

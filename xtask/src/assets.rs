@@ -1,24 +1,17 @@
-//! Writes `assets/character.gltf` and `assets/character.bin`: the player
-//! model, generated from code (see `character.rs`).
+//! `cargo xtask assets`: writes `assets/character.gltf` and
+//! `assets/character.bin`, the player model, generated from code (see
+//! `character.rs`).
 //!
-//! The output is byte-for-byte reproducible on every machine.
-//! `./scripts/check.sh` runs this with `--check`, which fails if the
-//! committed files differ from what the code generates.
-//!
-//! ```text
-//! cargo run --release -p babygame-assets            # write the assets
-//! cargo run --release -p babygame-assets -- --check # exit 1 if stale
-//! ```
-
-mod character;
-mod json;
-mod sdf;
+//! The output is byte-for-byte reproducible on every machine. With
+//! `--check`, which `./scripts/check.sh` runs, nothing is written and it
+//! fails if the committed files differ from what the code generates.
 
 use std::path::Path;
 use std::process::ExitCode;
 
-use json::Json;
-use sdf::Geometry;
+use crate::character;
+use crate::json::Json;
+use crate::sdf::Geometry;
 
 /// macroquad draws at most 4999 indices per call; bigger meshes are split.
 const INDICES_PER_PRIMITIVE_MAX: usize = 4998;
@@ -31,20 +24,8 @@ const FLOAT: u64 = 5126;
 
 const BIN_NAME: &str = "character.bin";
 
-fn main() -> ExitCode {
-    let check = match std::env::args().nth(1).as_deref() {
-        None => false,
-        Some("--check") => true,
-        Some(other) => {
-            eprintln!("usage: make-character [--check]   (unknown argument: {other})");
-            return ExitCode::FAILURE;
-        }
-    };
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let workspace = manifest
-        .parent()
-        .and_then(Path::parent)
-        .expect("crates/assets is two levels deep");
+/// Generates the assets; with `check`, only compares them with the files.
+pub fn run(workspace: &Path, check: bool) -> ExitCode {
     let assets = workspace.join("assets");
     let (gltf, bin) = build();
     let outputs = [
@@ -55,10 +36,7 @@ fn main() -> ExitCode {
         let mut stale = false;
         for (path, data) in &outputs {
             if std::fs::read(path).ok().as_ref() != Some(data) {
-                eprintln!(
-                    "stale: {} (run: cargo run --release -p babygame-assets)",
-                    path.display()
-                );
+                eprintln!("stale: {} (run: cargo xtask assets)", path.display());
                 stale = true;
             }
         }
@@ -288,10 +266,7 @@ fn build() -> (Vec<u8>, Vec<u8>) {
             "asset",
             Json::object([
                 ("version", Json::string("2.0")),
-                (
-                    "generator",
-                    Json::string("babygame crates/assets (make-character)"),
-                ),
+                ("generator", Json::string("babygame cargo xtask assets")),
             ]),
         ),
         ("scene", Json::Int(0)),
