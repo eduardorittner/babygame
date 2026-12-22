@@ -20,8 +20,9 @@ pub struct Primitive {
     pub positions: Vec<Vec3>,
     pub normals: Vec<Vec3>,
     pub indices: Vec<u16>,
-    /// sRGB, ready for macroquad's vertex colors.
-    pub color: [f32; 3],
+    /// One per vertex, sRGB, ready for macroquad's vertex colors: the
+    /// material's base color times the vertex color (COLOR_0), if any.
+    pub colors: Vec<[f32; 3]>,
 }
 
 pub struct Part {
@@ -122,16 +123,27 @@ fn read_primitive(primitive: &gltf::Primitive, bin: &[u8]) -> Result<Primitive, 
     {
         return Err("index out of range".to_owned());
     }
-    let linear = primitive
+    let base = primitive
         .material()
         .pbr_metallic_roughness()
         .base_color_factor();
+    let vertex_colors: Vec<[f32; 3]> = match reader.read_colors(0) {
+        Some(colors) => colors.into_rgb_f32().collect(),
+        None => vec![[1.0; 3]; positions.len()],
+    };
+    if vertex_colors.len() != positions.len() {
+        return Err("POSITION and COLOR_0 counts differ".to_owned());
+    }
+    // glTF colors are linear; the screen expects sRGB.
+    let colors = vertex_colors
+        .iter()
+        .map(|vertex| [0, 1, 2].map(|c| (base[c] * vertex[c]).max(0.0).powf(1.0 / 2.2)))
+        .collect();
     Ok(Primitive {
         positions,
         normals,
         indices: indices.into_iter().map(|index| index as u16).collect(),
-        // glTF colors are linear; the screen expects sRGB.
-        color: [0, 1, 2].map(|channel| linear[channel].max(0.0).powf(1.0 / 2.2)),
+        colors,
     })
 }
 
@@ -150,6 +162,7 @@ mod tests {
             "leg_right",
             "arm_left",
             "arm_right",
+            "tail",
         ] {
             assert!(
                 model.parts.iter().any(|part| part.name == name),
@@ -164,6 +177,7 @@ mod tests {
             for primitive in &part.primitives {
                 assert!(primitive.indices.len() <= PRIMITIVE_INDICES_MAX);
                 assert!(!primitive.indices.is_empty());
+                assert_eq!(primitive.colors.len(), primitive.positions.len());
             }
         }
     }

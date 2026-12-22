@@ -160,8 +160,8 @@ pub fn draw(
 
     clear_background(SKY);
     set_camera(&Camera3D {
-        position: view.feet + view.up * 3.4 - view.forward * 6.0,
-        target: view.feet + view.up * 1.0 + view.forward * 2.0,
+        position: view.feet + view.up * 2.6 - view.forward * 4.6,
+        target: view.feet + view.up * 0.8 + view.forward * 2.0,
         up: view.up,
         ..Default::default()
     });
@@ -202,12 +202,21 @@ fn draw_character(scene: &Scene, world: &World, view: &Frame3, light: Vec3, swin
     let stride = phase.sin() * 0.6 * swing;
     let bob = phase.cos().abs() * 0.04 * swing;
     let frame = frame * Mat4::from_translation(vec3(0.0, bob, 0.0));
-    draw_model(&scene.character, &frame, light, |name| pose(name, stride));
+    let time = get_time() as f32;
+    draw_model(&scene.character, &frame, light, |name| {
+        pose(name, stride, swing, time)
+    });
 }
 
 /// Extra rotation for a part, around its own origin (the joint).
-fn pose(name: &str, stride: f32) -> Mat4 {
+fn pose(name: &str, stride: f32, swing: f32, time: f32) -> Mat4 {
     match name {
+        // The tail sways side to side all the time, and lifts while walking.
+        "tail" => {
+            Mat4::from_rotation_z((time * 2.6).sin() * 0.3) * Mat4::from_rotation_x(-0.35 * swing)
+        }
+        // A small head tilt in step with the walk.
+        "head" => Mat4::from_rotation_z(stride * 0.08),
         "leg_left" => Mat4::from_rotation_x(stride),
         "leg_right" => Mat4::from_rotation_x(-stride),
         // Arms swing against the legs on the same side, like real walking.
@@ -230,9 +239,10 @@ fn draw_model(model: &Model, frame: &Mat4, light: Vec3, pose: impl Fn(&str) -> M
                 .positions
                 .iter()
                 .zip(&primitive.normals)
-                .map(|(&position, &normal)| {
+                .zip(&primitive.colors)
+                .map(|((&position, &normal), &base)| {
                     let world_normal = global.transform_vector3(normal).normalize_or_zero();
-                    let color = shade(primitive.color, world_normal, light, CHARACTER_AMBIENT);
+                    let color = shade(base, world_normal, light, CHARACTER_AMBIENT);
                     Vertex::new2(global.transform_point3(position), Vec2::ZERO, color)
                 })
                 .collect();
