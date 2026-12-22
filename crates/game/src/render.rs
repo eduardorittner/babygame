@@ -9,6 +9,12 @@ use macroquad::prelude::*;
 use crate::model::Model;
 use crate::platform::DeviceInput;
 
+// A high, bird's-eye camera: about 55 degrees down and 11 units away, so
+// she is small and more of the planet around her shows.
+const CAMERA_HEIGHT: f32 = 9.0;
+const CAMERA_BACK: f32 = 6.5;
+const CAMERA_LOOK_AHEAD: f32 = 1.0;
+
 const SKY: Color = Color::new(0.80, 0.88, 0.98, 1.0);
 const GRASS_LIGHT: [f32; 3] = [0.70, 0.90, 0.56];
 const GRASS_DARK: [f32; 3] = [0.42, 0.72, 0.46];
@@ -160,8 +166,8 @@ pub fn draw(
 
     clear_background(SKY);
     set_camera(&Camera3D {
-        position: view.feet + view.up * 2.6 - view.forward * 4.6,
-        target: view.feet + view.up * 0.8 + view.forward * 2.0,
+        position: view.feet + view.up * CAMERA_HEIGHT - view.forward * CAMERA_BACK,
+        target: view.feet + view.up * 0.5 + view.forward * CAMERA_LOOK_AHEAD,
         up: view.up,
         ..Default::default()
     });
