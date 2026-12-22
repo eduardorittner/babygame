@@ -1,0 +1,23 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/game"]
+
+[workspace.package]
+edition = "2021"
+version = "0.1.0"
+license = "MIT"
+
+[profile.release]
+# Small wasm: the download size matters more than the last bit of speed.
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+# Assertions stay on in release builds (TigerStyle): a broken invariant
+# must stop the game, not corrupt the save.
+debug-assertions = false
+overflow-checks = true
+
+[profile.dev.package."*"]
+# Dependencies (macroquad) are optimized even in dev, so `cargo run` is smooth.
+opt-level = 2

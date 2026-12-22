@@ -1,0 +1,10 @@
+[package]
+name = "babygame"
+description = "Platform shell: macroquad rendering, input, clock, storage."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+babygame-core = { path = "../core" }
+macroquad = { version = "0.4.16", default-features = false }

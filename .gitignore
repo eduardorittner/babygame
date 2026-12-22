@@ -1,0 +1,5 @@
+/target
+/dist
+/babygame.save
+/babygame.save.tmp
+.DS_Store

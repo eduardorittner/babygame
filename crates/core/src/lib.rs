@@ -1,0 +1,38 @@
+//! Deterministic core of babygame.
+//!
+//! The core is a pure state machine: the same seed and the same inputs always
+//! produce the same world, byte for byte, on every target (native, wasm32).
+//! That is what lets us test the game on a laptop and trust the build that
+//! runs in Safari.
+//!
+//! Rules that keep it that way:
+//! - No floats. Distances are integer milliunits (`_mu`), time is integer
+//!   ticks or microseconds (`_us`). Float math can differ across platforms
+//!   (fused multiply-add, libm `sin`/`cos`, NaN bit patterns).
+//! - No hidden inputs. Time, randomness, input and storage cross into the core
+//!   only through the traits in [`ports`]. The platform shell implements them
+//!   with real devices; the tests implement them with simulations.
+//! - No dependencies, no `HashMap` (random seeds), no threads, no allocation
+//!   in the tick path. Fixed-size arrays with explicit limits instead.
+//! - Assertions guard programmer errors and stay on in release builds.
+//!   Bad data from outside (a corrupt save) is an operating error: it is
+//!   returned as a `Result`, never asserted.
+
+#![forbid(unsafe_code)]
+#![deny(clippy::float_arithmetic)]
+
+pub mod constants;
+pub mod driver;
+pub mod hash;
+pub mod input;
+pub mod math;
+pub mod ports;
+pub mod prng;
+pub mod save;
+pub mod world;
+
+pub use driver::{BootOutcome, Driver, Frame};
+pub use input::Input;
+pub use ports::{Clock, Entropy, InputSource, Storage, StorageError};
+pub use prng::Prng;
+pub use world::{TickEvents, Vec3, World};

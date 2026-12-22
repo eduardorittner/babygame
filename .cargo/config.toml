@@ -1,0 +1,5 @@
+# Lets `cargo test --target wasm32-wasip1` run the core tests as WebAssembly.
+# The same golden hashes must pass natively and in wasm: that is the proof
+# that the browser runs the exact simulation we tested.
+[target.wasm32-wasip1]
+runner = "wasmtime run --dir=."
