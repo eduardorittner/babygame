@@ -51,6 +51,44 @@
     return node;
   }
 
+  // Twinkling sparkles at fixed spots around an element: [left, top, size
+  // in px, delay in s]. Fixed, not random, so the layout never jumps.
+  function sparkles(spots) {
+    return spots.map(([left, top, size, delay]) =>
+      element("span", {
+        class: "q-sparkle",
+        "aria-hidden": "true",
+        text: "✦",
+        style: `left:${left}px;top:${top}px;--size:${size}px;--delay:${delay}s;--speed:${2 + delay}s`,
+      })
+    );
+  }
+
+  const BURST_PIECES = ["★", "✦", "♥", "✦", "★", "♥", "✦", "★", "♥", "✦", "★", "♥", "✦", "★"];
+  const BURST_COLORS = ["#ff5c9a", "#ffb3cf", "#ffd166", "#ff8fb8", "#fff"];
+
+  // Stars and hearts flying out from the middle of the screen.
+  function burst() {
+    const container = element("div", { class: "q-burst", "aria-hidden": "true" });
+    BURST_PIECES.forEach((piece, index) => {
+      const angle = (index / BURST_PIECES.length) * 2 * Math.PI;
+      const distance = 110 + (index % 3) * 45;
+      container.append(
+        element("span", {
+          text: piece,
+          style:
+            `--dx:${Math.round(Math.cos(angle) * distance)}px;` +
+            `--dy:${Math.round(Math.sin(angle) * distance)}px;` +
+            `--spin:${(index % 2 ? 1 : -1) * (90 + index * 20)}deg;` +
+            `--size:${18 + (index % 4) * 6}px;` +
+            `--color:${BURST_COLORS[index % BURST_COLORS.length]}`,
+        })
+      );
+    });
+    document.body.append(container);
+    setTimeout(() => container.remove(), 1300);
+  }
+
   function starText(stars) {
     return "★".repeat(stars) + "☆".repeat(3 - stars);
   }
@@ -61,11 +99,15 @@
   const badge = element("span", { class: "q-badge", "aria-hidden": "true" });
   const openButton = element(
     "button",
-    { class: "q-open", type: "button", "aria-label": "Quests", onclick: () => open("list") },
-    [element("span", { class: "q-open-icon", "aria-hidden": "true", text: "📜" }), badge]
+    { class: "q-open q-wood", type: "button", "aria-label": "Quests", onclick: () => open("list") },
+    [
+      element("span", { class: "q-open-icon", "aria-hidden": "true", text: "📜" }),
+      badge,
+      ...sparkles([[-14, -6, 14, 0], [52, 44, 11, 0.8], [-10, 40, 9, 1.5]]),
+    ]
   );
   const hud = element("div", { class: "q-hud" }, [
-    element("div", { class: "q-coins", "aria-label": "Coins" }, [
+    element("div", { class: "q-coins q-paper", "aria-label": "Coins" }, [
       element("span", { "aria-hidden": "true", text: "🪙" }),
       coinsLabel,
     ]),
@@ -74,10 +116,10 @@
 
   const list = element("ul", { class: "q-list" });
   const empty = element("p", {
-    class: "q-empty",
+    class: "q-empty q-paper q-taped",
     text: "No quests yet. Add something you want to get done, and earn coins for doing it.",
   });
-  const panelCoins = element("p", { class: "q-summary" });
+  const panelCoins = element("p", { class: "q-summary q-paper" });
   const listView = element("div", { class: "q-view" }, [
     panelCoins,
     list,
@@ -133,7 +175,7 @@
   const form = element(
     "form",
     {
-      class: "q-view q-form",
+      class: "q-view q-form q-paper q-taped",
       novalidate: "",
       onsubmit: (event) => {
         event.preventDefault();
@@ -157,10 +199,20 @@
 
   const panel = element(
     "section",
-    { class: "q-panel", role: "dialog", "aria-modal": "true", "aria-labelledby": "q-heading" },
+    { class: "q-panel q-wood", role: "dialog", "aria-modal": "true", "aria-labelledby": "q-heading" },
     [
+      element(
+        "div",
+        { class: "q-glitter", "aria-hidden": "true" },
+        sparkles([
+          [30, 300, 10, 0.2], [340, 220, 12, 1.4], [200, 520, 9, 0.7], [60, 690, 13, 1.9],
+          [320, 610, 10, 0.4], [150, 820, 11, 1.1], [360, 900, 9, 1.6], [24, 1000, 12, 0.9],
+          [260, 1080, 10, 0.3], [110, 420, 8, 2.1],
+        ])
+      ),
       element("header", { class: "q-header" }, [
-        element("h2", { id: "q-heading", text: "Quests" }),
+        element("h2", { id: "q-heading", class: "q-paper", text: "Quests" }),
+        ...sparkles([[4, 2, 16, 0], [150, 0, 12, 1.1], [168, 46, 10, 0.5], [92, 56, 9, 1.8]]),
         element("button", {
           class: "q-close",
           type: "button",
@@ -306,7 +358,7 @@
                 onclick: () => askConfirm(quest.id),
               }),
             ];
-        return element("li", { class: "q-item" + (confirming ? " q-confirming" : "") }, [
+        return element("li", { class: "q-item q-paper q-taped" + (confirming ? " q-confirming" : "") }, [
           ...(confirming ? [] : actions),
           main,
           ...(confirming ? [element("div", { class: "q-confirm-row" }, actions)] : []),
@@ -415,6 +467,7 @@
     }
     if (feedback.kind === "completed") {
       showToast(`Quest complete! +${feedback.reward} 🪙`);
+      burst();
     } else if (feedback.kind === "added") {
       showToast("Quest added");
     }
