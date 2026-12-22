@@ -5,7 +5,7 @@
 A small 3D game for the phone: a little character on a tiny round planet.
 Walk all the way around it in about a minute, and jump. The game's quests
 are real-world tasks (the dishes, the trash): you write them yourself, rate
-them 1 to 3 stars by importance, and earn coins for finishing them. Written in
+them 1 to 3 stars by importance, and earn bunnies, the game's pink currency, for finishing them. Written in
 Rust with [macroquad](https://github.com/not-fl3/macroquad), compiled to
 WebAssembly, and hosted on GitHub Pages. Add it to the iPhone home screen and
 it runs full screen, like an app. It costs nothing to host and needs no App
@@ -158,8 +158,9 @@ it can for a site opened in a normal tab, so play from the icon.
 
 The quest log lives in the core (`crates/core/src/quest.rs`) and in the
 save. Each quest has a title (up to 80 bytes of UTF-8, so accents and emoji
-are fine) and 1 to 3 stars. Completing one pays coins: 10, 25 or 50
-(`QUEST_REWARD_COINS` in `constants.rs`) and removes it from the list. Up to
+are fine) and 1 to 3 stars. Completing one pays bunnies: 10, 25 or 50
+(`QUEST_REWARD_COINS` in `constants.rs`; the code still calls them
+coins, the menu draws them as a bunny) and removes it from the list. Up to
 64 quests can be open at once. Every change is saved at once, not at the
 next 5-second autosave.
 
@@ -179,4 +180,4 @@ The desktop build has no menu, but it still keeps the quests in its save.
 - **Quests:** the scroll button in the top-right corner opens the quest list,
   and the number on it is how many are open. Tap **+ New quest** to add one,
   tap the circle next to a quest and then **Done!** to complete it, or tap a
-  quest to edit or delete it. Your coins show next to the button.
+  quest to edit or delete it. Your bunnies show next to the button.

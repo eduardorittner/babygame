@@ -51,6 +51,28 @@
     return node;
   }
 
+  // The currency: a pink bunny head. A fixed SVG string, nothing from the
+  // player goes in it, so innerHTML is safe here.
+  const BUNNY_SVG =
+    '<svg viewBox="0 0 32 32" aria-hidden="true" focusable="false">' +
+    '<g fill="#ffa9c9" stroke="#b8245a" stroke-width="1.7" stroke-linejoin="round">' +
+    '<ellipse cx="11" cy="9.5" rx="3.7" ry="8" transform="rotate(-12 11 9.5)"/>' +
+    '<ellipse cx="21" cy="9.5" rx="3.7" ry="8" transform="rotate(12 21 9.5)"/>' +
+    '<ellipse cx="16" cy="21.5" rx="11" ry="8.8"/></g>' +
+    '<g fill="#ffe0ec"><ellipse cx="11" cy="10" rx="1.6" ry="5" transform="rotate(-12 11 10)"/>' +
+    '<ellipse cx="21" cy="10" rx="1.6" ry="5" transform="rotate(12 21 10)"/></g>' +
+    '<g fill="#3b1f30"><circle cx="12" cy="20.5" r="1.6"/><circle cx="20" cy="20.5" r="1.6"/></g>' +
+    '<g fill="#fff"><circle cx="12.5" cy="20" r="0.5"/><circle cx="20.5" cy="20" r="0.5"/></g>' +
+    '<g fill="#ff6fa3" opacity="0.6"><ellipse cx="9" cy="24.3" rx="2.1" ry="1.2"/>' +
+    '<ellipse cx="23" cy="24.3" rx="2.1" ry="1.2"/></g>' +
+    '<ellipse cx="16" cy="23" rx="1.1" ry="0.75" fill="#b8245a"/></svg>';
+
+  function bunny() {
+    const icon = element("span", { class: "q-bunny" });
+    icon.innerHTML = BUNNY_SVG;
+    return icon;
+  }
+
   // Twinkling sparkles at fixed spots around an element: [left, top, size
   // in px, delay in s]. Fixed, not random, so the layout never jumps.
   function sparkles(spots) {
@@ -107,8 +129,8 @@
     ]
   );
   const hud = element("div", { class: "q-hud" }, [
-    element("div", { class: "q-coins q-paper", "aria-label": "Coins" }, [
-      element("span", { "aria-hidden": "true", text: "🪙" }),
+    element("div", { class: "q-coins q-paper", "aria-label": "Bunnies" }, [
+      bunny(),
       coinsLabel,
     ]),
     openButton,
@@ -117,7 +139,7 @@
   const list = element("ul", { class: "q-list" });
   const empty = element("p", {
     class: "q-empty q-paper q-taped",
-    text: "No quests yet. Add something you want to get done, and earn coins for doing it.",
+    text: "No quests yet. Add something you want to get done, and earn bunnies for doing it.",
   });
   const panelCoins = element("p", { class: "q-summary q-paper" });
   const listView = element("div", { class: "q-view" }, [
@@ -156,7 +178,7 @@
       [
         element("span", { class: "q-stars", "aria-hidden": "true", text: starText(stars) }),
         element("span", { class: "q-star-label", text: IMPORTANCE[stars - 1] }),
-        element("span", { class: "q-star-reward", text: "🪙 " + REWARDS[stars - 1] }),
+        element("span", { class: "q-star-reward" }, [bunny(), " " + REWARDS[stars - 1]]),
       ]
     )
   );
@@ -325,21 +347,25 @@
             element("span", { class: "q-item-title", text: quest.title }),
             element("span", { class: "q-item-meta" }, [
               element("span", { class: "q-stars", "aria-hidden": "true", text: starText(quest.stars) }),
-              element("span", { class: "q-item-reward", text: "🪙 " + quest.reward }),
+              element("span", { class: "q-item-reward" }, [bunny(), " " + quest.reward]),
             ]),
           ]
         );
         const actions = confirming
           ? [
-              element("button", {
-                class: "q-done",
-                type: "button",
-                text: `Done! +${quest.reward} 🪙`,
-                onclick: () => {
-                  cancelConfirm();
-                  send(OP_COMPLETE, quest.id, 0, "");
+              element(
+                "button",
+                {
+                  class: "q-done",
+                  type: "button",
+                  "aria-label": `Done! Plus ${quest.reward} bunnies`,
+                  onclick: () => {
+                    cancelConfirm();
+                    send(OP_COMPLETE, quest.id, 0, "");
+                  },
                 },
-              }),
+                [`Done! +${quest.reward} `, bunny()]
+              ),
               element("button", {
                 class: "q-not-yet",
                 type: "button",
@@ -366,9 +392,11 @@
       })
     );
     empty.hidden = state.quests.length > 0;
-    panelCoins.textContent =
-      `🪙 ${state.coins} coins` +
-      (state.completed > 0 ? ` · ${state.completed} quest${state.completed > 1 ? "s" : ""} done` : "");
+    panelCoins.replaceChildren(
+      bunny(),
+      ` ${state.coins} ${state.coins === 1 ? "bunny" : "bunnies"}` +
+        (state.completed > 0 ? ` · ${state.completed} quest${state.completed > 1 ? "s" : ""} done` : "")
+    );
   }
 
   function render() {
@@ -446,8 +474,9 @@
     queue.push(bytes);
   }
 
-  function showToast(text) {
-    toast.textContent = text;
+  // Parts are strings or nodes, so a toast can show the bunny icon.
+  function showToast(...parts) {
+    toast.replaceChildren(...parts);
     toast.classList.add("q-visible");
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => toast.classList.remove("q-visible"), TOAST_MS);
@@ -466,7 +495,7 @@
       return;
     }
     if (feedback.kind === "completed") {
-      showToast(`Quest complete! +${feedback.reward} 🪙`);
+      showToast(`Quest complete! +${feedback.reward} `, bunny());
       burst();
     } else if (feedback.kind === "added") {
       showToast("Quest added");

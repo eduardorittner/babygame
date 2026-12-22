@@ -91,6 +91,29 @@
   pointer-events: none;
 }
 
+/* ------------------------------------------------------------ currency */
+
+/* The bunny icon sits in a line of text and scales with its font. */
+.q-bunny {
+  display: inline-block;
+  width: 1.3em;
+  height: 1.3em;
+  vertical-align: -0.3em;
+  flex: none;
+}
+
+.q-bunny svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+/* On the pink and green candy buttons, a white rim keeps it visible. */
+.q-done .q-bunny, .q-toast .q-bunny {
+  filter: drop-shadow(0 0 1.5px #fff) drop-shadow(0 0 1px #fff);
+}
+
 /* ------------------------------------------------------------ sparkles */
 
 .q-sparkle {
@@ -162,7 +185,7 @@
   z-index: 10;
 }
 
-/* The coin count on a little paper tag. */
+/* The bunny count on a little paper tag. */
 .q-coins {
   display: flex;
   align-items: center;
@@ -320,7 +343,7 @@
   padding: 14px 4px calc(var(--q-safe-bottom) + 20px);
 }
 
-/* The coin total on a small tag. */
+/* The bunny total on a small tag. */
 .q-summary {
   align-self: flex-start;
   margin: 0 0 18px 6px;
