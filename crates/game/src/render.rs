@@ -285,17 +285,9 @@ fn draw_disc(model: &Mat4, center: Vec3, radius: f32) {
 fn draw_hud(driver: &Driver, input: &DeviceInput) {
     let world = driver.world();
     // From the shorter side, so portrait phones get the same size as
-    // landscape, and it leaves room for the quest menu's top-right corner.
+    // landscape, and the note leaves room for the quest menu's corner.
     let font_size = (screen_width().min(screen_height()) * 0.055).clamp(18.0, 30.0);
     let margin = font_size * 0.6;
-    let meters = world.distance_walked_mu / 1000;
-    draw_text(
-        format!("walked {meters} m"),
-        margin,
-        margin + font_size * 0.6,
-        font_size,
-        TEXT,
-    );
 
     let note = match driver.boot_outcome() {
         BootOutcome::SaveRejected(_) => Some("the save was damaged or old, so this is a new game"),
@@ -307,8 +299,8 @@ fn draw_hud(driver: &Driver, input: &DeviceInput) {
         draw_text(
             note,
             margin,
-            margin + font_size * 1.6,
-            font_size * 0.5,
+            margin + font_size * 0.6,
+            font_size * 0.6,
             TEXT,
         );
     }
