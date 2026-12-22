@@ -9,3 +9,6 @@ the project's constraints, not suggestions.
   CI runs. Add new checks there, not in `ci.yml`.
 - If a golden hash in `crates/core/tests/determinism.rs` changes, say so
   and explain why. Never update it just to make the test pass.
+- Commit each change as soon as its approval gates pass (`./scripts/check.sh`,
+  screenshots, manual or end-to-end verification), then push and watch CI.
+  Don't let finished, verified work pile up uncommitted.
