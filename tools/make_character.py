@@ -37,8 +37,8 @@ import sys
 from pathlib import Path
 
 from sdf_mesh import (
-    add, ellipsoid, mesh, normalize, paint, plane_below, raycast, round_cone,
-    scale, smooth_union, squash, tilted,
+    add, cos, ellipsoid, mesh, normalize, paint, plane_below, raycast, round_cone,
+    scale, sin, smooth_union, squash, tilted,
 )
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -84,9 +84,9 @@ def sphere(center, radii, rings=10, segments=16):
         polar = math.pi * ring / rings
         for segment in range(segments + 1):
             azimuth = 2 * math.pi * segment / segments
-            nx = math.sin(polar) * math.sin(azimuth)
-            ny = math.cos(polar)
-            nz = math.sin(polar) * math.cos(azimuth)
+            nx = sin(polar) * sin(azimuth)
+            ny = cos(polar)
+            nz = sin(polar) * cos(azimuth)
             positions.append((cx + nx * rx, cy + ny * ry, cz + nz * rz))
             gx, gy, gz = nx / rx, ny / ry, nz / rz
             norm = math.sqrt(gx * gx + gy * gy + gz * gz)
@@ -188,7 +188,7 @@ def face_details():
         for step in range(7):
             t = step / 6
             x = side * 0.055 * t
-            y = 0.185 - 0.022 * math.sin(math.pi * t)
+            y = 0.185 - 0.022 * sin(math.pi * t)
             beads.append(sphere(on_face(x, y), (0.011, 0.011, 0.008), 3, 5))
     return [
         ("shine", merge(*shines)),
@@ -205,7 +205,7 @@ def flower_crown():
     count = 7
     for index in range(count):
         angle = math.pi * (-0.42 + 0.84 * index / (count - 1))
-        direction = (math.sin(angle) * 0.6, 0.75, math.cos(angle) * 0.6)
+        direction = (sin(angle) * 0.6, 0.75, cos(angle) * 0.6)
         point = raycast(HEAD, add(HEAD_CENTER, scale(normalize(direction), 0.9)), scale(direction, -1.0))
         normal = normalize(sub3(point, HEAD_CENTER))
         side = normalize((normal[2], 0.0, -normal[0]))
@@ -217,7 +217,7 @@ def flower_crown():
         color = "petal_pink" if index % 2 == 0 else "petal_white"
         for petal in range(5):
             a = 2 * math.pi * petal / 5
-            offset = [0.042 * (math.cos(a) * side[i] + math.sin(a) * up[i]) for i in range(3)]
+            offset = [0.042 * (cos(a) * side[i] + sin(a) * up[i]) for i in range(3)]
             spot = tuple(point[i] + offset[i] + normal[i] * 0.012 for i in range(3))
             petals[color].append(sphere(spot, (0.03, 0.03, 0.03), 4, 8))
         centers.append(sphere(tuple(point[i] + normal[i] * 0.03 for i in range(3)), (0.024,) * 3, 4, 8))
@@ -271,7 +271,7 @@ def arm_part(side):
     shape = arm_shape(side)
     surface = mesh(shape, (-0.2, -0.32, -0.12), (0.2, 0.1, 0.12), STEP_SMALL)
     # The paw's border is a straight cuff across the wrist.
-    c, s = math.cos(-0.35 * side), math.sin(-0.35 * side)
+    c, s = cos(-0.35 * side), sin(-0.35 * side)
     cuff = lambda p: (p[0] * s + p[1] * c) + 0.15  # noqa: E731
     return [("painted", paint(shape, surface, [(cuff, LIGHT_PINK)], FUR))]
 
@@ -285,9 +285,9 @@ def tail_points(count=12):
     points = []
     for index in range(count):
         t = index / (count - 1)
-        y = 0.34 * t + 0.05 * math.sin(math.pi * t * 2)
-        z = -0.3 * math.sin(math.pi * 0.7 * t) - 0.02
-        x = 0.13 * math.sin(math.pi * 1.3 * t)
+        y = 0.34 * t + 0.05 * sin(math.pi * t * 2)
+        z = -0.3 * sin(math.pi * 0.7 * t) - 0.02
+        x = 0.13 * sin(math.pi * 1.3 * t)
         points.append(((x, y, z), 0.058 - 0.02 * t))
     return points
 

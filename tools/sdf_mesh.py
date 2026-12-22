@@ -13,12 +13,40 @@ shading is smooth even at low resolution.
 a region's border is cut along it, so two colors meet in a clean line
 instead of blending across a whole triangle.
 
-The output is deterministic: no randomness, and every loop visits the
-grid in a fixed order. `./scripts/check.sh` regenerates it on CI's Linux
-too, which would catch a platform whose math library rounds differently.
+The output is the same bytes on every machine, which `./scripts/check.sh`
+verifies on CI's Linux. So the math here uses only + - * / and sqrt,
+which IEEE 754 rounds exactly the same everywhere. `math.sin`, `math.cos`
+and `**` come from each platform's math library and can differ in the
+last bit, enough to move a vertex: use `sin`, `cos` and `x * x` from this
+module instead. Don't `sum()` floats either: since Python 3.12 it uses
+compensated summation, so results differ between Python versions.
 """
 
 import math
+
+# ------------------------------------------------------ portable math
+
+TAYLOR_TERMS = 24
+
+
+def sin(x):
+    """sin with only + - * /: the same result on every platform."""
+    turns = round(x / (2 * math.pi))
+    x = x - turns * (2 * math.pi)
+    term, total = x, x
+    for n in range(1, TAYLOR_TERMS):
+        term = -term * x * x / ((2 * n) * (2 * n + 1))
+        total += term
+    return total
+
+
+def cos(x):
+    return sin(x + math.pi / 2)
+
+
+def square(x):
+    return x * x
+
 
 # ---------------------------------------------------------------- vectors
 
@@ -60,8 +88,8 @@ def ellipsoid(center, radii):
 
     def sdf(p):
         x, y, z = p[0] - center[0], p[1] - center[1], p[2] - center[2]
-        k0 = math.sqrt((x / rx) ** 2 + (y / ry) ** 2 + (z / rz) ** 2)
-        k1 = math.sqrt((x / (rx * rx)) ** 2 + (y / (ry * ry)) ** 2 + (z / (rz * rz)) ** 2)
+        k0 = math.sqrt(square(x / rx) + square(y / ry) + square(z / rz))
+        k1 = math.sqrt(square(x / (rx * rx)) + square(y / (ry * ry)) + square(z / (rz * rz)))
         if k1 == 0.0:
             return -min(radii)
         return k0 * (k0 - 1.0) / k1
@@ -118,7 +146,7 @@ def squash(sdf, sx, sy, sz):
 
 def tilted(sdf, angle, pivot):
     """Rotates a shape by `angle` radians around the Z axis through `pivot`."""
-    c, s = math.cos(-angle), math.sin(-angle)
+    c, s = cos(-angle), sin(-angle)
     return lambda p: sdf(add(rotate_z(sub(p, pivot), c, s), pivot))
 
 
@@ -191,8 +219,10 @@ def mesh(sdf, bounds_min, bounds_max, step):
                         fu, fv = values[cell[u]], values[cell[v]]
                         t = fu / (fu - fv)
                         crossings.append(add(point(*cell[u]), scale(sub(point(*cell[v]), point(*cell[u])), t)))
-                center = scale((sum(c[0] for c in crossings), sum(c[1] for c in crossings),
-                                sum(c[2] for c in crossings)), 1.0 / len(crossings))
+                total = (0.0, 0.0, 0.0)
+                for c in crossings:
+                    total = add(total, c)
+                center = scale(total, 1.0 / len(crossings))
                 vertices[(i, j, k)] = project(sdf, center)
 
     triangles = []
