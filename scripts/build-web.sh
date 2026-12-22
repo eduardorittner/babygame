@@ -9,8 +9,6 @@ rm -rf dist
 mkdir -p dist
 cp target/wasm32-unknown-unknown/release/babygame.wasm dist/
 cp web/* dist/
-# Pages must not run the files through Jekyll.
-touch dist/.nojekyll
 
 # gl.js must match the miniquad version the wasm was built with, so take it
 # from the exact crate in Cargo.lock instead of a copy that can drift.
