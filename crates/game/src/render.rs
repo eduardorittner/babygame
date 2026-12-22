@@ -6,15 +6,12 @@ use babygame_core::{BootOutcome, Driver, Frame, World};
 use macroquad::models::Vertex;
 use macroquad::prelude::*;
 
+use crate::model::Model;
 use crate::platform::DeviceInput;
 
 const SKY: Color = Color::new(0.80, 0.88, 0.98, 1.0);
 const GRASS_LIGHT: [f32; 3] = [0.70, 0.90, 0.56];
 const GRASS_DARK: [f32; 3] = [0.42, 0.72, 0.46];
-const BODY: [f32; 3] = [0.96, 0.45, 0.64];
-const LIMB: [f32; 3] = [0.85, 0.33, 0.52];
-const SKIN: [f32; 3] = [1.0, 0.85, 0.74];
-const EYE: [f32; 3] = [0.15, 0.10, 0.15];
 const SHADOW: Color = Color::new(0.0, 0.0, 0.0, 0.22);
 const TEXT: Color = Color::new(0.20, 0.16, 0.30, 1.0);
 
@@ -35,6 +32,7 @@ const _: () = assert!(PLANET_RINGS_PER_CHUNK * PLANET_SEGMENTS * 6 < 5000);
 /// Built once at startup.
 pub struct Scene {
     planet: Vec<Mesh>,
+    character: Model,
 }
 
 /// Animation state that only exists on screen.
@@ -65,7 +63,10 @@ impl Scene {
             planet.push(planet_chunk(ring, rings));
             ring += rings;
         }
-        Scene { planet }
+        Scene {
+            planet,
+            character: Model::character(),
+        }
     }
 }
 
@@ -171,19 +172,20 @@ pub fn draw(
     let target = if moving { 1.0 } else { 0.0 };
     animation.swing += (target - animation.swing) * (get_frame_time() * 10.0).min(1.0);
     let light = (view.up * 1.0 - view.forward * 0.8 + view.right * 0.5).normalize();
-    draw_character(world, &view, light, animation.swing);
+    draw_character(scene, world, &view, light, animation.swing);
 
     set_default_camera();
     draw_hud(driver, input);
 }
 
-fn draw_character(world: &World, view: &Frame3, light: Vec3, swing: f32) {
+fn draw_character(scene: &Scene, world: &World, view: &Frame3, light: Vec3, swing: f32) {
     let player = &world.player;
     let facing = (view.forward * -(player.facing_z as f32) + view.right * player.facing_x as f32)
         .normalize();
-    let side = facing.cross(view.up);
-    // Local coordinates: x to the character's right, y up, z forward.
-    let model = Mat4::from_cols(
+    // Local coordinates follow glTF: x to the character's left, y up,
+    // z forward. up x facing gives a proper rotation (no mirroring).
+    let side = view.up.cross(facing);
+    let frame = Mat4::from_cols(
         side.extend(0.0),
         view.up.extend(0.0),
         facing.extend(0.0),
@@ -191,133 +193,56 @@ fn draw_character(world: &World, view: &Frame3, light: Vec3, swing: f32) {
     );
 
     let altitude = units(player.altitude_mu);
-    let shadow_radius = 0.45 * (1.0 - altitude / 2.0).clamp(0.4, 1.0);
-    draw_disc(&model, vec3(0.0, 0.03 - altitude, 0.0), shadow_radius);
+    let shadow_radius = 0.4 * (1.0 - altitude / 2.0).clamp(0.4, 1.0);
+    draw_disc(&frame, vec3(0.0, 0.03 - altitude, 0.0), shadow_radius);
 
-    // Legs and arms swing with the distance walked, so the steps match the
-    // ground speed at any tilt of the stick.
+    // Limbs swing with the distance walked, so the steps match the ground
+    // speed at any tilt of the stick.
     let phase = world.distance_walked_mu as f32 / 1000.0 * 4.0;
-    let step = phase.sin() * 0.18 * swing;
-    let lift = phase.cos().abs() * 0.06 * swing;
-    draw_box(
-        &model,
-        light,
-        vec3(-0.14, 0.3 + lift, step),
-        vec3(0.2, 0.6, 0.22),
-        LIMB,
-    );
-    draw_box(
-        &model,
-        light,
-        vec3(0.14, 0.3 + (0.06 * swing - lift), -step),
-        vec3(0.2, 0.6, 0.22),
-        LIMB,
-    );
-    draw_box(
-        &model,
-        light,
-        vec3(0.0, 0.92, 0.0),
-        vec3(0.58, 0.64, 0.36),
-        BODY,
-    );
-    draw_box(
-        &model,
-        light,
-        vec3(-0.39, 0.95, -step * 0.8),
-        vec3(0.16, 0.52, 0.16),
-        LIMB,
-    );
-    draw_box(
-        &model,
-        light,
-        vec3(0.39, 0.95, step * 0.8),
-        vec3(0.16, 0.52, 0.16),
-        LIMB,
-    );
-    draw_head(&model, light, vec3(0.0, 1.52, 0.0), 0.3);
-    draw_box(
-        &model,
-        light,
-        vec3(-0.1, 1.57, 0.27),
-        vec3(0.07, 0.09, 0.04),
-        EYE,
-    );
-    draw_box(
-        &model,
-        light,
-        vec3(0.1, 1.57, 0.27),
-        vec3(0.07, 0.09, 0.04),
-        EYE,
-    );
+    let stride = phase.sin() * 0.6 * swing;
+    let bob = phase.cos().abs() * 0.04 * swing;
+    let frame = frame * Mat4::from_translation(vec3(0.0, bob, 0.0));
+    draw_model(&scene.character, &frame, light, |name| pose(name, stride));
 }
 
-/// A box in the character's local frame, each face lit by its own normal.
-fn draw_box(model: &Mat4, light: Vec3, center: Vec3, size: Vec3, base: [f32; 3]) {
-    let half = size / 2.0;
-    let mut vertices = Vec::with_capacity(24);
-    let mut indices = Vec::with_capacity(36);
-    for axis in 0..3 {
-        for sign in [-1.0f32, 1.0] {
-            let mut normal = Vec3::ZERO;
-            normal[axis] = sign;
-            let u = Vec3::new(normal.y.abs(), normal.z.abs(), normal.x.abs());
-            let v = normal.cross(u);
-            let world_normal = model.transform_vector3(normal).normalize();
-            let color = shade(base, world_normal, light, CHARACTER_AMBIENT);
-            let start = vertices.len() as u16;
-            for (a, b) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-                let local = center + (normal + u * a + v * b) * half;
-                vertices.push(Vertex::new2(
-                    model.transform_point3(local),
-                    Vec2::ZERO,
-                    color,
-                ));
-            }
-            indices.extend_from_slice(&[start, start + 1, start + 2, start, start + 2, start + 3]);
-        }
+/// Extra rotation for a part, around its own origin (the joint).
+fn pose(name: &str, stride: f32) -> Mat4 {
+    match name {
+        "leg_left" => Mat4::from_rotation_x(stride),
+        "leg_right" => Mat4::from_rotation_x(-stride),
+        // Arms swing against the legs on the same side, like real walking.
+        "arm_left" => Mat4::from_rotation_x(-stride * 0.8),
+        "arm_right" => Mat4::from_rotation_x(stride * 0.8),
+        _ => Mat4::IDENTITY,
     }
-    draw_mesh(&Mesh {
-        vertices,
-        indices,
-        texture: None,
-    });
 }
 
-fn draw_head(model: &Mat4, light: Vec3, center: Vec3, radius: f32) {
-    const RINGS: u16 = 8;
-    const SEGMENTS: u16 = 12;
-    let mut vertices = Vec::new();
-    let mut indices = Vec::new();
-    for ring in 0..=RINGS {
-        let polar = std::f32::consts::PI * f32::from(ring) / f32::from(RINGS);
-        for segment in 0..=SEGMENTS {
-            let azimuth = std::f32::consts::TAU * f32::from(segment) / f32::from(SEGMENTS);
-            let normal = vec3(
-                polar.sin() * azimuth.cos(),
-                polar.cos(),
-                polar.sin() * azimuth.sin(),
-            );
-            let world_normal = model.transform_vector3(normal).normalize();
-            let color = shade(SKIN, world_normal, light, CHARACTER_AMBIENT);
-            vertices.push(Vertex::new2(
-                model.transform_point3(center + normal * radius),
-                Vec2::ZERO,
-                color,
-            ));
+/// Draws every part of `model`, each lit per vertex. Parts come parents
+/// first, so one pass computes every part's final transform.
+fn draw_model(model: &Model, frame: &Mat4, light: Vec3, pose: impl Fn(&str) -> Mat4) {
+    let mut globals: Vec<Mat4> = Vec::with_capacity(model.parts.len());
+    for part in &model.parts {
+        let parent = part.parent.map_or(*frame, |index| globals[index]);
+        let global = parent * part.local * pose(&part.name);
+        globals.push(global);
+        for primitive in &part.primitives {
+            let vertices = primitive
+                .positions
+                .iter()
+                .zip(&primitive.normals)
+                .map(|(&position, &normal)| {
+                    let world_normal = global.transform_vector3(normal).normalize_or_zero();
+                    let color = shade(primitive.color, world_normal, light, CHARACTER_AMBIENT);
+                    Vertex::new2(global.transform_point3(position), Vec2::ZERO, color)
+                })
+                .collect();
+            draw_mesh(&Mesh {
+                vertices,
+                indices: primitive.indices.clone(),
+                texture: None,
+            });
         }
     }
-    for ring in 0..RINGS {
-        for segment in 0..SEGMENTS {
-            let a = ring * (SEGMENTS + 1) + segment;
-            let b = a + SEGMENTS + 1;
-            indices.extend_from_slice(&[a, b, a + 1, a + 1, b, b + 1]);
-        }
-    }
-    draw_mesh(&Mesh {
-        vertices,
-        indices,
-        texture: None,
-    });
 }
 
 fn draw_disc(model: &Mat4, center: Vec3, radius: f32) {

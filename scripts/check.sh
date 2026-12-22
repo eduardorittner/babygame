@@ -19,6 +19,9 @@ if ! command -v wasmtime >/dev/null; then
   exit 1
 fi
 
+step "assets are reproducible from tools/"
+python3 tools/make_character.py --check
+
 step "format"
 cargo fmt --all --check
 

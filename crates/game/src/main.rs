@@ -2,6 +2,7 @@
 //! the touch screen, `localStorage`, and the renderer. It holds no game
 //! rules; those are in `babygame-core`, which is tested natively and in wasm.
 
+mod model;
 mod platform;
 mod render;
 mod storage;

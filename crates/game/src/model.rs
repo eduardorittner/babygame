@@ -1,0 +1,175 @@
+//! The player model, loaded from glTF 2.0 (`assets/character.gltf`).
+//!
+//! The files are embedded in the binary, so the game needs no extra
+//! download and works offline. The model is split into named parts with
+//! their origins at the joints; the renderer poses a part by rotating it
+//! around that origin (see `render::pose`).
+
+use macroquad::prelude::*;
+
+const GLTF: &[u8] = include_bytes!("../../../assets/character.gltf");
+const BIN: &[u8] = include_bytes!("../../../assets/character.bin");
+const BIN_URI: &str = "character.bin";
+
+/// macroquad clamps a single draw call at 5000 indices.
+pub const PRIMITIVE_INDICES_MAX: usize = 4_999;
+/// Bounds the node walk; a character has a handful of parts.
+const NODES_MAX: usize = 64;
+
+pub struct Primitive {
+    pub positions: Vec<Vec3>,
+    pub normals: Vec<Vec3>,
+    pub indices: Vec<u16>,
+    /// sRGB, ready for macroquad's vertex colors.
+    pub color: [f32; 3],
+}
+
+pub struct Part {
+    pub name: String,
+    /// Index into `Model::parts`; parents always come before children.
+    pub parent: Option<usize>,
+    /// The node's own transform (its rest pose) relative to its parent.
+    pub local: Mat4,
+    pub primitives: Vec<Primitive>,
+}
+
+pub struct Model {
+    pub parts: Vec<Part>,
+}
+
+impl Model {
+    pub fn character() -> Model {
+        // The asset is compiled in, so a broken one is a build bug, caught
+        // by the test below before it can ship.
+        load(GLTF, BIN).expect("assets/character.gltf is valid")
+    }
+}
+
+pub fn load(gltf_bytes: &[u8], bin: &[u8]) -> Result<Model, String> {
+    let gltf = gltf::Gltf::from_slice(gltf_bytes).map_err(|error| error.to_string())?;
+    for buffer in gltf.buffers() {
+        match buffer.source() {
+            gltf::buffer::Source::Uri(BIN_URI) if buffer.length() == bin.len() => {}
+            _ => {
+                return Err(format!(
+                    "buffer {} is not the embedded {BIN_URI}",
+                    buffer.index()
+                ))
+            }
+        }
+    }
+    let scene = gltf.default_scene().ok_or("no default scene")?;
+
+    // Depth-first, parents before children, with an explicit stack.
+    let mut parts = Vec::new();
+    let mut stack: Vec<(gltf::Node, Option<usize>)> =
+        scene.nodes().map(|node| (node, None)).collect();
+    while let Some((node, parent)) = stack.pop() {
+        if parts.len() >= NODES_MAX {
+            return Err(format!("more than {NODES_MAX} nodes"));
+        }
+        let primitives = match node.mesh() {
+            Some(mesh) => mesh
+                .primitives()
+                .map(|primitive| read_primitive(&primitive, bin))
+                .collect::<Result<_, _>>()?,
+            None => Vec::new(),
+        };
+        let index = parts.len();
+        parts.push(Part {
+            name: node.name().unwrap_or_default().to_owned(),
+            parent,
+            local: Mat4::from_cols_array_2d(&node.transform().matrix()),
+            primitives,
+        });
+        stack.extend(node.children().map(|child| (child, Some(index))));
+    }
+    Ok(Model { parts })
+}
+
+fn read_primitive(primitive: &gltf::Primitive, bin: &[u8]) -> Result<Primitive, String> {
+    if primitive.mode() != gltf::mesh::Mode::Triangles {
+        return Err("only triangle meshes are supported".to_owned());
+    }
+    let reader = primitive.reader(|_| Some(bin));
+    let positions: Vec<Vec3> = reader
+        .read_positions()
+        .ok_or("missing POSITION")?
+        .map(Vec3::from)
+        .collect();
+    let normals: Vec<Vec3> = reader
+        .read_normals()
+        .ok_or("missing NORMAL")?
+        .map(Vec3::from)
+        .collect();
+    if normals.len() != positions.len() {
+        return Err("POSITION and NORMAL counts differ".to_owned());
+    }
+    let indices: Vec<u32> = reader
+        .read_indices()
+        .ok_or("missing indices")?
+        .into_u32()
+        .collect();
+    if indices.len() > PRIMITIVE_INDICES_MAX {
+        return Err(format!(
+            "{} indices in one primitive; split it (max {PRIMITIVE_INDICES_MAX})",
+            indices.len()
+        ));
+    }
+    if indices
+        .iter()
+        .any(|&index| index as usize >= positions.len())
+    {
+        return Err("index out of range".to_owned());
+    }
+    let linear = primitive
+        .material()
+        .pbr_metallic_roughness()
+        .base_color_factor();
+    Ok(Primitive {
+        positions,
+        normals,
+        indices: indices.into_iter().map(|index| index as u16).collect(),
+        // glTF colors are linear; the screen expects sRGB.
+        color: [0, 1, 2].map(|channel| linear[channel].max(0.0).powf(1.0 / 2.2)),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embedded_character_loads_with_every_part() {
+        let model = Model::character();
+        for name in [
+            "character",
+            "body",
+            "head",
+            "leg_left",
+            "leg_right",
+            "arm_left",
+            "arm_right",
+        ] {
+            assert!(
+                model.parts.iter().any(|part| part.name == name),
+                "missing part {name}"
+            );
+        }
+        for (index, part) in model.parts.iter().enumerate() {
+            assert!(
+                part.parent.is_none_or(|parent| parent < index),
+                "child before its parent"
+            );
+            for primitive in &part.primitives {
+                assert!(primitive.indices.len() <= PRIMITIVE_INDICES_MAX);
+                assert!(!primitive.indices.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn a_foreign_buffer_is_rejected() {
+        assert!(load(GLTF, &BIN[1..]).is_err());
+    }
+}

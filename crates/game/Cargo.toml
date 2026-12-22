@@ -8,3 +8,6 @@ license.workspace = true
 [dependencies]
 babygame-core = { path = "../core" }
 macroquad = { version = "0.4.16", default-features = false }
+# Without "import": that feature pulls in a full image decoder. Our models
+# have no textures, and the files are embedded, so nothing needs importing.
+gltf = { version = "1.4.1", default-features = false, features = ["utils", "names"] }
