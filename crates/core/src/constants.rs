@@ -53,7 +53,18 @@ pub const SPAWN_ATTEMPTS_MAX: u32 = 32;
 /// Autosave cadence: every 5 seconds of play.
 pub const SAVE_INTERVAL_TICKS: u32 = 300;
 /// Room for the save format to grow without changing the storage port.
-pub const SAVE_BYTES_MAX: usize = 256;
+/// The quest log makes up almost all of a save (see `save.rs`).
+pub const SAVE_BYTES_MAX: usize = 8192;
+
+/// Open quests at once. A to-do list longer than this stops being a game.
+pub const QUESTS_MAX: usize = 64;
+/// A quest title's limit in UTF-8 bytes: about 80 letters, or 40 accented
+/// ones ("louça" is 6 bytes for 5 letters).
+pub const QUEST_TITLE_BYTES_MAX: usize = 80;
+pub const QUEST_STARS_MAX: u8 = 3;
+/// Coins for completing a quest of 1, 2 and 3 stars. More important quests
+/// pay more than proportionally, so the stars mean something.
+pub const QUEST_REWARD_COINS: [u64; QUEST_STARS_MAX as usize] = [10, 25, 50];
 
 // Compile-time checks: the limits must agree with each other.
 const _: () = assert!(TICK_DURATION_US * TICKS_PER_SECOND as u64 >= 1_000_000);
@@ -63,3 +74,6 @@ const _: () = assert!(CAMERA_FOLLOW_WEIGHT > 1 && CAMERA_FOLLOW_WEIGHT < 64);
 const _: () = assert!(GRAVITY_MU_PER_TICK > 0);
 const _: () = assert!(PLAYER_JUMP_VELOCITY_MU_PER_TICK % GRAVITY_MU_PER_TICK == 0);
 const _: () = assert!(PLAYER_ALTITUDE_MAX_MU < PLANET_RADIUS_MU);
+const _: () = assert!(QUESTS_MAX <= u8::MAX as usize);
+const _: () = assert!(QUEST_TITLE_BYTES_MAX <= u8::MAX as usize);
+const _: () = assert!(QUEST_REWARD_COINS[0] > 0);

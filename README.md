@@ -3,7 +3,9 @@
 **Play it: https://eduardorittner.github.io/babygame/**
 
 A small 3D game for the phone: a little character on a tiny round planet.
-Walk all the way around it in about a minute, and jump. Written in
+Walk all the way around it in about a minute, and jump. The game's quests
+are real-world tasks (the dishes, the trash): you write them yourself, rate
+them 1 to 3 stars by importance, and earn coins for finishing them. Written in
 Rust with [macroquad](https://github.com/not-fl3/macroquad), compiled to
 WebAssembly, and hosted on GitHub Pages. Add it to the iPhone home screen and
 it runs full screen, like an app. It costs nothing to host and needs no App
@@ -17,11 +19,12 @@ crates/core/   babygame-core: the game. Deterministic, no dependencies, no float
   src/fixed.rs     fixed-point 3D vectors (positions on the planet are unit vectors)
   src/driver.rs    real frames -> fixed 60 Hz ticks, boot/load, autosave
   src/ports.rs     Clock, Entropy, InputSource, Storage: the only doors in
+  src/quest.rs     quests, their limits and rewards
   src/save.rs      fixed-size, versioned, checksummed save format
   tests/           golden-hash determinism tests + seeded fault simulation
 crates/game/   babygame: the platform shell. macroquad, touch, localStorage, drawing.
 assets/        3D models in glTF 2.0 (open format, see "Models" below)
-web/           index.html, storage plugin, PWA manifest, service worker, icons
+web/           index.html, storage and quest-menu plugins, PWA manifest, service worker, icons
 xtask/         cargo xtask assets: generates the models in assets/ from code
 scripts/       check.sh (all CI checks), build-web.sh (-> dist/), serve.sh (phone over Wi-Fi)
 ```
@@ -74,7 +77,8 @@ determinism or the save format.
 - **Units last in names** (`velocity_y_mu_per_tick`, `TICK_DURATION_US`).
   Functions stay short. Comments say *why*.
 - **Save format changes:** bump `SAVE_VERSION`, and decide what happens to old
-  saves. Right now they are rejected and she starts over.
+  saves. Version 2 saves (before quests) still load, with no quests; version
+  1 saves are rejected and she starts over.
 
 ## Models
 
@@ -150,8 +154,29 @@ Progress is saved in `localStorage` every 5 seconds of play. A home-screen
 app keeps its own storage, and Safari does not clear it after 7 days the way
 it can for a site opened in a normal tab, so play from the icon.
 
+## Quests
+
+The quest log lives in the core (`crates/core/src/quest.rs`) and in the
+save. Each quest has a title (up to 80 bytes of UTF-8, so accents and emoji
+are fine) and 1 to 3 stars. Completing one pays coins: 10, 25 or 50
+(`QUEST_REWARD_COINS` in `constants.rs`) and removes it from the list. Up to
+64 quests can be open at once. Every change is saved at once, not at the
+next 5-second autosave.
+
+The menu is HTML on top of the game (`web/babygame_quests.js`,
+`web/quests.css`), not drawn by macroquad: iOS only opens its keyboard for a
+real text field, and the browser's fonts can draw any title. It holds no
+state of its own. Rust sends it the quest list as JSON after every change,
+and it sends back actions (add, edit, complete, delete), which
+`crates/game/src/quests.rs` turns into core commands for `Driver::apply`.
+The desktop build has no menu, but it still keeps the quests in its save.
+
 ## Controls
 
 - **Phone:** put a thumb on the left half of the screen and drag to walk.
   Tap anywhere else to jump. The camera swings around behind you as you turn.
 - **Desktop:** arrows or WASD to walk, space to jump.
+- **Quests:** the scroll button in the top-right corner opens the quest list,
+  and the number on it is how many are open. Tap **+ New quest** to add one,
+  tap the circle next to a quest and then **Done!** to complete it, or tap a
+  quest to edit or delete it. Your coins show next to the button.

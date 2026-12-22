@@ -8,6 +8,7 @@
 use crate::constants::*;
 use crate::input::Input;
 use crate::ports::{Clock, Entropy, InputSource, Storage};
+use crate::quest::{QuestCommand, QuestError, QuestOutcome};
 use crate::save::{self, DecodeError};
 use crate::world::World;
 
@@ -114,6 +115,21 @@ impl Driver {
             self.save(storage);
         }
         frame
+    }
+
+    /// Applies a quest command from the menu, between ticks, and saves at
+    /// once if it changed anything: a finished chore must not be lost to an
+    /// app killed before the next autosave. A refused command changes
+    /// nothing and is not saved.
+    pub fn apply(
+        &mut self,
+        command: QuestCommand,
+        storage: &mut impl Storage,
+    ) -> Result<QuestOutcome, QuestError> {
+        let outcome = self.world.quests.apply(command)?;
+        self.world.assert_invariants();
+        self.save(storage);
+        Ok(outcome)
     }
 
     /// Writes the world now. Autosave calls it; the platform may call it too

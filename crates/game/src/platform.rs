@@ -48,6 +48,13 @@ impl DeviceInput {
         }
     }
 
+    /// Forgets every touch, as if all fingers lifted. Touches that end over
+    /// the menu never reach the canvas, so they would otherwise stay held.
+    pub fn release(&mut self) {
+        self.joystick = None;
+        self.touches_seen.clear();
+    }
+
     pub fn joystick(&self) -> Option<Joystick> {
         self.joystick
     }

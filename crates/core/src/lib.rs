@@ -30,6 +30,7 @@ pub mod input;
 pub mod math;
 pub mod ports;
 pub mod prng;
+pub mod quest;
 pub mod save;
 pub mod world;
 
@@ -38,4 +39,5 @@ pub use fixed::Vec3;
 pub use input::Input;
 pub use ports::{Clock, Entropy, InputSource, Storage, StorageError};
 pub use prng::Prng;
+pub use quest::{QuestCommand, QuestError, QuestId, QuestOutcome, QuestTitle, Stars};
 pub use world::{TickEvents, World};

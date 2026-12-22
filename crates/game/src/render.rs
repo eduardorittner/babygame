@@ -284,7 +284,9 @@ fn draw_disc(model: &Mat4, center: Vec3, radius: f32) {
 
 fn draw_hud(driver: &Driver, input: &DeviceInput) {
     let world = driver.world();
-    let font_size = (screen_height() * 0.06).max(20.0);
+    // From the shorter side, so portrait phones get the same size as
+    // landscape, and it leaves room for the quest menu's top-right corner.
+    let font_size = (screen_width().min(screen_height()) * 0.055).clamp(18.0, 30.0);
     let margin = font_size * 0.6;
     let meters = world.distance_walked_mu / 1000;
     draw_text(

@@ -17,9 +17,14 @@ const GOLDEN_SEED: u64 = 20_261_221;
 /// Ten minutes of play at 60 ticks per second.
 const GOLDEN_TICKS: u32 = 36_000;
 
-const GOLDEN_WORLD_HASH: u64 = 0x282f_a625_3fca_6226;
+// Changed with save format v3 (the quest log): the state hash is the hash
+// of the save bytes, and every save now carries the (here empty) quest log.
+// The simulation itself did not change: the same runs encoded as version 2
+// still hash to the previous values, 0x282f_a625_3fca_6226 (world) and
+// 0x4942_f96a_0832_520f (driver), and the distance walked is the same.
+const GOLDEN_WORLD_HASH: u64 = 0xe801_80eb_a36b_09a4;
 const GOLDEN_WORLD_WALKED_MU: u64 = 1_773_660;
-const GOLDEN_DRIVER_HASH: u64 = 0x4942_f96a_0832_520f;
+const GOLDEN_DRIVER_HASH: u64 = 0x059d_d03d_dbc0_519a;
 
 /// Inputs straight from a PRNG, held for 20 ticks each.
 fn scripted_run(seed: u64, ticks: u32, world: World) -> World {

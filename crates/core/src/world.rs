@@ -10,6 +10,7 @@ use crate::fixed::{normalize_wide, Vec3};
 use crate::input::Input;
 use crate::math::isqrt_u64;
 use crate::prng::Prng;
+use crate::quest::QuestLog;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Player {
@@ -46,6 +47,9 @@ pub struct World {
     pub player: Player,
     /// Lifetime total, the persistent stat on screen.
     pub distance_walked_mu: u64,
+    /// The player's real-world quests and the coins they have paid.
+    /// Changed only between ticks, by `Driver::apply`.
+    pub quests: QuestLog,
 }
 
 impl World {
@@ -76,6 +80,7 @@ impl World {
                 altitude_prev_mu: 0,
             },
             distance_walked_mu: 0,
+            quests: QuestLog::new(),
         };
         world.assert_invariants();
         world
@@ -201,7 +206,7 @@ impl World {
         if player.velocity_up_mu_per_tick.abs() > velocity_max {
             return Err("player moving up or down too fast");
         }
-        Ok(())
+        self.quests.check()
     }
 
     pub fn assert_invariants(&self) {

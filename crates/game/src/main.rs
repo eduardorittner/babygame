@@ -4,10 +4,11 @@
 
 mod model;
 mod platform;
+mod quests;
 mod render;
 mod storage;
 
-use babygame_core::Driver;
+use babygame_core::{Driver, Input, InputSource};
 use macroquad::prelude::*;
 
 fn window_conf() -> Conf {
@@ -21,6 +22,14 @@ fn window_conf() -> Conf {
     }
 }
 
+struct NoInput;
+
+impl InputSource for NoInput {
+    fn poll(&mut self) -> Input {
+        Input::IDLE
+    }
+}
+
 #[macroquad::main(window_conf)]
 async fn main() {
     let mut storage = storage::DeviceStorage::new();
@@ -31,8 +40,17 @@ async fn main() {
     let scene = render::Scene::new();
     let mut animation = render::Animation::default();
     let mut driver = Driver::boot(&mut storage, &mut entropy);
+    let mut quest_menu = quests::QuestMenu::new(&driver);
     loop {
-        let frame = driver.frame(&mut clock, &mut input, &mut storage);
+        quest_menu.update(&mut driver, &mut storage);
+        let frame = if quest_menu.is_open() {
+            // The menu covers the game: she stands still, and a thumb that
+            // was on the joystick when the menu opened lets go of it.
+            input.release();
+            driver.frame(&mut clock, &mut NoInput, &mut storage)
+        } else {
+            driver.frame(&mut clock, &mut input, &mut storage)
+        };
         render::draw(&scene, &mut animation, &driver, &frame, &input);
         next_frame().await;
     }
