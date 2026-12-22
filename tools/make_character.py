@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Builds assets/character.gltf (+ character.bin): the player model, a
-kitten with pink patches and a flower crown (an original design).
+black kitten with pink markings and a flower crown (an original design).
 
 Standard library only, so anyone can regenerate it. The output is
 byte-for-byte reproducible: `./scripts/check.sh` regenerates it and fails
@@ -41,8 +41,9 @@ BIN_PATH = ROOT / "assets" / "character.bin"
 # "painted" is white: those primitives carry per-vertex colors (COLOR_0).
 MATERIALS = {
     "painted": [1.0, 1.0, 1.0],
-    "cream": [1.00, 0.86, 0.68],
-    "pink": [1.00, 0.45, 0.55],
+    "light_pink": [1.00, 0.62, 0.72],
+    "pink": [0.92, 0.22, 0.42],
+    "eye_ring": [1.00, 0.80, 0.86],
     "eye": [0.02, 0.015, 0.03],
     "shine": [1.0, 1.0, 1.0],
     "mouth": [0.20, 0.06, 0.06],
@@ -50,10 +51,12 @@ MATERIALS = {
     "petal_white": [1.00, 0.96, 0.94],
     "flower_center": [1.00, 0.75, 0.10],
 }
-PEACH = (1.00, 0.72, 0.50)
-# Her markings (left ear, top of the head, back): a rosy pink, deeper than the peach fur and the pink nose.
+# Black fur, kept a touch above pure black so the lighting still shows her
+# shape.
+FUR = (0.035, 0.03, 0.045)
+# Her markings (left ear, top of the head, back): a rosy pink, brighter than the light pink muzzle and paws.
 PATCH = (0.95, 0.30, 0.50)
-CREAM = (1.00, 0.86, 0.68)
+LIGHT_PINK = (1.00, 0.62, 0.72)
 
 
 def sphere(center, radii, rings=10, segments=16, polar_max=math.pi):
@@ -186,15 +189,15 @@ def on_head(x, y, lift=0.0):
 def head_color(point, normal):
     if near(point, (-0.12, 0.6, -0.12), 0.17, 0.2):
         return PATCH
-    return PEACH
+    return FUR
 
 
 def body_color(point, normal):
     if point[2] > 0.07 and near(point, (0.0, 0.38, 0.17), 0.15, 0.1):
-        return CREAM
+        return LIGHT_PINK
     if near(point, (0.08, 0.5, -0.15), 0.13, 0.2):
         return PATCH
-    return PEACH
+    return FUR
 
 
 def rounded_ear(height, radius_bottom, radius_tip, segments):
@@ -208,7 +211,7 @@ def rounded_ear(height, radius_bottom, radius_tip, segments):
 
 
 def ear(side):
-    """A rounded ear tilted outward; the left ear is pink, the right peach."""
+    """A rounded ear tilted outward; the left ear is pink, the right black."""
     tilt = -0.42 * side
     position = (0.24 * side, 0.52, -0.02)
     outer = transform(
@@ -218,7 +221,7 @@ def ear(side):
         rounded_ear(0.13, 0.075, 0.032, 12), scale=(1, 1, 0.35), rotate_z=tilt,
         translate=(position[0] - 0.005 * side, position[1] + 0.01, position[2] + 0.04),
     )
-    color = PATCH if side > 0 else PEACH
+    color = PATCH if side > 0 else FUR
     return paint(outer, lambda p, n: color), inner
 
 
@@ -237,10 +240,13 @@ def smile():
 
 
 def eye(x, y):
+    """A big dark eye with a shine, set in a light pink ring so it shows up
+    against the black fur."""
     center = on_head(x, y, -0.02)
+    ring = sphere((center[0], center[1], center[2] - 0.006), (0.08, 0.096, 0.035), 8, 14)
     pupil = sphere(center, (0.062, 0.078, 0.035), 8, 14)
     shine = sphere((x + 0.022, y + 0.03, center[2] + 0.03), (0.022, 0.022, 0.01), 4, 8)
-    return pupil, shine
+    return ring, pupil, shine
 
 
 def on_head_toward(direction):
@@ -298,7 +304,7 @@ def tail():
         radius = 0.06 - 0.02 * t
         beads.append(sphere((x, y, z), (radius,) * 3, 5, 8))
     tip_start = 0.24
-    return paint(merge(*beads), lambda p, n: CREAM if p[1] > tip_start else PEACH)
+    return paint(merge(*beads), lambda p, n: LIGHT_PINK if p[1] > tip_start else FUR)
 
 
 def paw_limb(length, radius, paw_radii, paw_offset_z):
@@ -314,8 +320,8 @@ def arm(side):
     fur, paw = ARM
     tilt = 0.35 * side
     return [
-        ("painted", paint(transform(fur, rotate_z=tilt), lambda p, n: PEACH)),
-        ("cream", transform(paw, rotate_z=tilt)),
+        ("painted", paint(transform(fur, rotate_z=tilt), lambda p, n: FUR)),
+        ("light_pink", transform(paw, rotate_z=tilt)),
     ]
 
 
@@ -329,23 +335,24 @@ PARTS = [
     ]),
     ("head", (0.0, 0.62, 0.0), [
         ("painted", paint(sphere(HEAD_CENTER, HEAD_RADII, 16, 28), head_color)),
-        ("cream", sphere((0.0, 0.2, 0.24), (0.17, 0.11, 0.11), 8, 16)),
+        ("light_pink", sphere((0.0, 0.2, 0.24), (0.17, 0.11, 0.11), 8, 16)),
         ("pink", sphere((0.0, 0.255, 0.345), (0.038, 0.026, 0.022), 5, 10)),
         ("mouth", smile()),
-        ("eye", merge(EYES[0][0], EYES[1][0])),
-        ("shine", merge(EYES[0][1], EYES[1][1])),
+        ("eye_ring", merge(EYES[0][0], EYES[1][0])),
+        ("eye", merge(EYES[0][1], EYES[1][1])),
+        ("shine", merge(EYES[0][2], EYES[1][2])),
         ("painted", LEFT_EAR[0]),
         ("painted", RIGHT_EAR[0]),
         ("pink", merge(LEFT_EAR[1], RIGHT_EAR[1])),
         *flower_crown(),
     ]),
     ("leg_left", (0.1, 0.28, 0.0), [
-        ("painted", paint(LEG[0], lambda p, n: PEACH)),
-        ("cream", LEG[1]),
+        ("painted", paint(LEG[0], lambda p, n: FUR)),
+        ("light_pink", LEG[1]),
     ]),
     ("leg_right", (-0.1, 0.28, 0.0), [
-        ("painted", paint(LEG[0], lambda p, n: PEACH)),
-        ("cream", LEG[1]),
+        ("painted", paint(LEG[0], lambda p, n: FUR)),
+        ("light_pink", LEG[1]),
     ]),
     ("arm_left", (0.17, 0.56, 0.0), arm(1)),
     ("arm_right", (-0.17, 0.56, 0.0), arm(-1)),
