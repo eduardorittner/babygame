@@ -232,6 +232,69 @@ def cross(a, b):
 # --------------------------------------------------------------- painting
 
 
+def refine(sdf, triangles, regions, levels):
+    """Splits the triangles along color borders into smaller ones, so the
+    borders are smooth curves without spending detail everywhere else.
+
+    Each level halves every edge that a border crosses.
+    Neighbors are split along the same edges (one, two or three of them per
+    triangle), so the mesh stays watertight: no cracks or T-junctions."""
+    for _ in range(levels):
+        midpoints = {}
+
+        def near_border(p, q):
+            # Only edges a border crosses: a field can stay near zero over
+            # a whole area (the muzzle is part of the head's surface), so
+            # "close to zero" would refine much more than the border.
+            return any((region(p) < 0) != (region(q) < 0) for region, _ in regions)
+
+        def midpoint(p, q):
+            key = (p, q) if p < q else (q, p)
+            if key not in midpoints:
+                midpoints[key] = project(sdf, scale(add(key[0], key[1]), 0.5)) if near_border(*key) else None
+            return midpoints[key]
+
+        result = []
+        for a, b, c in triangles:
+            ab, bc, ca = midpoint(a, b), midpoint(b, c), midpoint(c, a)
+            split = (ab is not None) + (bc is not None) + (ca is not None)
+            if split == 0:
+                result.append((a, b, c))
+            elif split == 3:
+                result += [(a, ab, ca), (ab, b, bc), (ca, bc, c), (ab, bc, ca)]
+            else:
+                # Rotate so the pattern starts at a fixed corner, keeping winding.
+                corners, mids = [a, b, c], [ab, bc, ca]
+                for shift in range(3):
+                    v = corners[shift:] + corners[:shift]
+                    m = mids[shift:] + mids[:shift]
+                    if split == 1 and m[0] is not None:
+                        result += [(v[0], m[0], v[2]), (m[0], v[1], v[2])]
+                        break
+                    if split == 2 and m[0] is not None and m[1] is not None:
+                        result += [(v[0], m[0], v[2]), (m[0], v[1], m[1]), (m[0], m[1], v[2])]
+                        break
+        triangles = result
+    return triangles
+
+
+BISECTION_STEPS = 24
+
+
+def border_point(sdf, region, p, q):
+    """The point on the surface between p and q (fp < 0 <= fq or the other
+    way) where the region's field is exactly zero, found by bisection, so
+    every border vertex lies on the true border curve."""
+    inside, outside = (p, q) if region(p) < 0 else (q, p)
+    for _ in range(BISECTION_STEPS):
+        middle = project(sdf, scale(add(inside, outside), 0.5))
+        if region(middle) < 0:
+            inside = middle
+        else:
+            outside = middle
+    return project(sdf, scale(add(inside, outside), 0.5))
+
+
 def cut(sdf, triangles, region):
     """Cuts every triangle that crosses the border of `region` (a field,
     negative inside) along that border, keeping the pieces on the surface."""
@@ -242,9 +305,7 @@ def cut(sdf, triangles, region):
         # triangles that share an edge are cut at exactly the same place.
         key = (p, q) if p < q else (q, p)
         if key not in crossings:
-            fp, fq = region(key[0]), region(key[1])
-            t = fp / (fp - fq)
-            crossings[key] = project(sdf, add(key[0], scale(sub(key[1], key[0]), t)))
+            crossings[key] = border_point(sdf, region, key[0], key[1])
         return crossings[key]
 
     result = []
@@ -264,10 +325,15 @@ def cut(sdf, triangles, region):
     return result
 
 
+# Each level halves the triangles along borders: 3 cm becomes about 1.5 cm.
+BORDER_REFINE_LEVELS = 1
+
+
 def paint(sdf, triangles, regions, base_color):
     """Colors the surface: the first region (field, color) whose field is
     negative at a triangle's center colors it, else `base_color`. Returns
     (positions, normals, indices, colors) with shared vertices merged."""
+    triangles = refine(sdf, triangles, regions, BORDER_REFINE_LEVELS)
     for region, _ in regions:
         triangles = cut(sdf, triangles, region)
     positions, normals, colors, indices = [], [], [], []

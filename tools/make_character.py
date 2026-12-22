@@ -59,7 +59,7 @@ MATERIALS = {
 }
 # Black fur, kept a touch above pure black so the lighting shows her shape.
 FUR = (0.035, 0.03, 0.045)
-# Her markings (left ear, top of the head, back): a rosy pink.
+# Her markings (left ear, top of the head): a rosy pink.
 PATCH = (0.95, 0.30, 0.50)
 # Muzzle, belly, inner ears, paws, tail tip.
 LIGHT_PINK = (1.00, 0.62, 0.72)
@@ -218,7 +218,6 @@ def body_part():
     surface = mesh(BODY, (-0.26, 0.12, -0.24), (0.26, 0.72, 0.24), STEP_LARGE * 0.9)
     regions = [
         (ellipsoid((0.0, 0.38, 0.2), (0.14, 0.17, 0.12)), LIGHT_PINK),
-        (ellipsoid((0.06, 0.52, -0.18), (0.12, 0.11, 0.1)), PATCH),
     ]
     return [("painted", paint(BODY, surface, regions, FUR))]
 
