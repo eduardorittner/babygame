@@ -17,9 +17,9 @@ const GOLDEN_SEED: u64 = 20_261_221;
 /// Ten minutes of play at 60 ticks per second.
 const GOLDEN_TICKS: u32 = 36_000;
 
-const GOLDEN_WORLD_HASH: u64 = 0x7b98_017c_acdc_d63e;
-const GOLDEN_WORLD_GEMS: u32 = 30;
-const GOLDEN_DRIVER_HASH: u64 = 0xe451_10a8_7b24_fccd;
+const GOLDEN_WORLD_HASH: u64 = 0x282f_a625_3fca_6226;
+const GOLDEN_WORLD_WALKED_MU: u64 = 1_773_660;
+const GOLDEN_DRIVER_HASH: u64 = 0x4942_f96a_0832_520f;
 
 /// Inputs straight from a PRNG, held for 20 ticks each.
 fn scripted_run(seed: u64, ticks: u32, world: World) -> World {
@@ -30,13 +30,13 @@ fn scripted_run(seed: u64, ticks: u32, world: World) -> World {
 fn golden_world() {
     let world = scripted_run(GOLDEN_SEED, GOLDEN_TICKS, World::new(GOLDEN_SEED));
     println!(
-        "world hash {:#018x}, gems {}",
+        "world hash {:#018x}, walked {} mu",
         world.state_hash(),
-        world.gems_collected
+        world.distance_walked_mu
     );
     assert_eq!(world.tick, u64::from(GOLDEN_TICKS));
     assert_eq!(world.state_hash(), GOLDEN_WORLD_HASH);
-    assert_eq!(world.gems_collected, GOLDEN_WORLD_GEMS);
+    assert_eq!(world.distance_walked_mu, GOLDEN_WORLD_WALKED_MU);
 }
 
 /// The whole stack (clock pacing, jump latching, autosave) with a chaotic

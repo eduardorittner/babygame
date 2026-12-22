@@ -6,7 +6,8 @@
 //! runs in Safari.
 //!
 //! Rules that keep it that way:
-//! - No floats. Distances are integer milliunits (`_mu`), time is integer
+//! - No floats. Distances are integer milliunits (`_mu`), directions are
+//!   fixed-point unit vectors (`constants::ONE` = 1.0), time is integer
 //!   ticks or microseconds (`_us`). Float math can differ across platforms
 //!   (fused multiply-add, libm `sin`/`cos`, NaN bit patterns).
 //! - No hidden inputs. Time, randomness, input and storage cross into the core
@@ -23,6 +24,7 @@
 
 pub mod constants;
 pub mod driver;
+pub mod fixed;
 pub mod hash;
 pub mod input;
 pub mod math;
@@ -32,7 +34,8 @@ pub mod save;
 pub mod world;
 
 pub use driver::{BootOutcome, Driver, Frame};
+pub use fixed::Vec3;
 pub use input::Input;
 pub use ports::{Clock, Entropy, InputSource, Storage, StorageError};
 pub use prng::Prng;
-pub use world::{TickEvents, Vec3, World};
+pub use world::{TickEvents, World};

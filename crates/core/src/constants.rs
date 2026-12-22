@@ -1,7 +1,8 @@
 //! Every limit and tuning value in one place, with its unit in the name.
 //!
-//! Units: `_MU` = milliunits (1 world unit = 1000 mu), `_US` = microseconds,
-//! `_PER_TICK` = per simulation tick.
+//! Units: `_MU` = milliunits (1 world unit = 1 meter = 1000 mu),
+//! `_US` = microseconds, `_PER_TICK` = per simulation tick. Directions are
+//! fixed-point unit vectors where [`ONE`] stands for 1.0.
 
 /// Simulation rate. The core only knows ticks; the driver turns wall-clock
 /// time into a whole number of ticks.
@@ -15,22 +16,39 @@ pub const FRAME_ELAPSED_MAX_US: u64 = 250_000;
 /// Upper bound on ticks simulated in one frame: keeps every loop bounded.
 pub const TICKS_PER_FRAME_MAX: u32 = 15;
 
-/// Half the side of the square arena, centered on the origin.
-pub const ARENA_HALF_MU: i32 = 10_000;
+/// Fixed-point 1.0 for direction vectors. 2^24 keeps products of two
+/// components (2^48) and sums of three squares (2^50) well inside i64/u64.
+pub const ONE: i32 = 1 << 24;
+/// How far a normalized vector's length may stray from `ONE` (rounding).
+pub const UNIT_LENGTH_TOLERANCE: i64 = 4;
+/// How far `dot(position, forward) / ONE` may stray from 0 (rounding).
+pub const ORTHOGONAL_TOLERANCE: i64 = 8;
 
-pub const PLAYER_RADIUS_MU: i32 = 500;
-pub const PLAYER_SPEED_MU_PER_TICK: i32 = 100;
-pub const PLAYER_JUMP_VELOCITY_MU_PER_TICK: i32 = 200;
-pub const GRAVITY_MU_PER_TICK: i32 = 8;
+/// Small enough to walk around in about a minute: 2 * pi * 38 m / 4 m/s.
+pub const PLANET_RADIUS_MU: i32 = 38_000;
+/// 4 m/s, a brisk walk.
+pub const PLAYER_SPEED_MU_PER_TICK: i32 = 67;
+/// The angle one full-speed tick turns the player around the planet's
+/// center, in `ONE` = 1 radian. Small enough that the chord approximates
+/// the arc to better than one part in a million.
+pub const PLAYER_STEP_ANGLE: i32 =
+    (PLAYER_SPEED_MU_PER_TICK as i64 * ONE as i64 / PLANET_RADIUS_MU as i64) as i32;
+/// How lazily the camera's forward direction turns toward the walking
+/// direction: each tick it becomes `forward * WEIGHT + walk`, normalized.
+/// 40 gives a turn rate of about 86 degrees per second when walking sideways.
+pub const CAMERA_FOLLOW_WEIGHT: i32 = 40;
 
-pub const GEMS_COUNT: usize = 8;
-pub const GEM_RADIUS_MU: i32 = 400;
-/// A new gem never appears closer than this to the player or another gem.
-pub const GEM_SPAWN_DISTANCE_MIN_MU: i32 = 3_000;
-pub const GEM_SPAWN_ATTEMPTS_MAX: u32 = 16;
+pub const PLAYER_JUMP_VELOCITY_MU_PER_TICK: i32 = 120;
+pub const GRAVITY_MU_PER_TICK: i32 = 6;
+/// Loose upper bound on jump height (the exact peak is about half this).
+pub const PLAYER_ALTITUDE_MAX_MU: i32 =
+    PLAYER_JUMP_VELOCITY_MU_PER_TICK * PLAYER_JUMP_VELOCITY_MU_PER_TICK / GRAVITY_MU_PER_TICK;
 
 /// Input axes are percentages of full stick deflection.
 pub const INPUT_AXIS_MAX: i8 = 100;
+
+/// Attempts at drawing a random start direction before using a fixed one.
+pub const SPAWN_ATTEMPTS_MAX: u32 = 32;
 
 /// Autosave cadence: every 5 seconds of play.
 pub const SAVE_INTERVAL_TICKS: u32 = 300;
@@ -40,8 +58,8 @@ pub const SAVE_BYTES_MAX: usize = 256;
 // Compile-time checks: the limits must agree with each other.
 const _: () = assert!(TICK_DURATION_US * TICKS_PER_SECOND as u64 >= 1_000_000);
 const _: () = assert!(FRAME_ELAPSED_MAX_US / TICK_DURATION_US <= TICKS_PER_FRAME_MAX as u64);
-const _: () = assert!(PLAYER_RADIUS_MU < ARENA_HALF_MU);
-const _: () = assert!(GEM_RADIUS_MU < ARENA_HALF_MU);
+const _: () = assert!(PLAYER_STEP_ANGLE > 0 && PLAYER_STEP_ANGLE < ONE / 100);
+const _: () = assert!(CAMERA_FOLLOW_WEIGHT > 1 && CAMERA_FOLLOW_WEIGHT < 64);
 const _: () = assert!(GRAVITY_MU_PER_TICK > 0);
 const _: () = assert!(PLAYER_JUMP_VELOCITY_MU_PER_TICK % GRAVITY_MU_PER_TICK == 0);
-const _: () = assert!(GEMS_COUNT > 0 && GEMS_COUNT <= 32);
+const _: () = assert!(PLAYER_ALTITUDE_MAX_MU < PLANET_RADIUS_MU);

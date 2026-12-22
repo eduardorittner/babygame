@@ -1,20 +1,23 @@
 //! Save format: fixed size, little-endian, versioned, checksummed.
 //!
-//! Layout (version 1):
+//! Layout (version 2):
 //!   magic "BBYG" | version u16 | tick u64 | prng u64
-//!   | player x,y,z i32 | velocity_y i32 | grounded u8
-//!   | GEMS_COUNT x (x i32, z i32) | gems_collected u32 | checksum u32
+//!   | position x,y,z i32 | forward x,y,z i32
+//!   | facing x,z i8 | altitude i32 | velocity_up i32 | grounded u8
+//!   | distance_walked u64 | checksum u32
 //!
 //! The checksum is FNV-1a 32 over every byte before it.
+//! Version 1 (the gem arena) is rejected: those saves start a new game.
 
-use crate::constants::{GEMS_COUNT, SAVE_BYTES_MAX};
+use crate::constants::SAVE_BYTES_MAX;
+use crate::fixed::Vec3;
 use crate::hash::fnv1a_32;
 use crate::prng::Prng;
-use crate::world::{Gem, Player, Vec3, World};
+use crate::world::{Player, World};
 
 pub const SAVE_MAGIC: [u8; 4] = *b"BBYG";
-pub const SAVE_VERSION: u16 = 1;
-pub const SAVE_BYTES: usize = 4 + 2 + 8 + 8 + 12 + 4 + 1 + GEMS_COUNT * 8 + 4 + 4;
+pub const SAVE_VERSION: u16 = 2;
+pub const SAVE_BYTES: usize = 4 + 2 + 8 + 8 + 12 + 12 + 2 + 4 + 4 + 1 + 8 + 4;
 const _: () = assert!(SAVE_BYTES <= SAVE_BYTES_MAX);
 
 /// Why bytes from storage were rejected. These are operating errors (a
@@ -34,21 +37,18 @@ pub fn encode(world: &World) -> [u8; SAVE_BYTES] {
         buffer: [0; SAVE_BYTES],
         length: 0,
     };
+    let player = &world.player;
     writer.bytes(&SAVE_MAGIC);
     writer.bytes(&SAVE_VERSION.to_le_bytes());
     writer.bytes(&world.tick.to_le_bytes());
     writer.bytes(&world.prng.state().to_le_bytes());
-    let player = &world.player;
-    writer.bytes(&player.position.x.to_le_bytes());
-    writer.bytes(&player.position.y.to_le_bytes());
-    writer.bytes(&player.position.z.to_le_bytes());
-    writer.bytes(&player.velocity_y_mu_per_tick.to_le_bytes());
+    writer.vec3(player.position);
+    writer.vec3(player.forward);
+    writer.bytes(&[player.facing_x as u8, player.facing_z as u8]);
+    writer.bytes(&player.altitude_mu.to_le_bytes());
+    writer.bytes(&player.velocity_up_mu_per_tick.to_le_bytes());
     writer.bytes(&[u8::from(player.grounded)]);
-    for gem in &world.gems {
-        writer.bytes(&gem.x.to_le_bytes());
-        writer.bytes(&gem.z.to_le_bytes());
-    }
-    writer.bytes(&world.gems_collected.to_le_bytes());
+    writer.bytes(&world.distance_walked_mu.to_le_bytes());
     let checksum = fnv1a_32(&writer.buffer[..writer.length]);
     writer.bytes(&checksum.to_le_bytes());
     assert_eq!(writer.length, SAVE_BYTES);
@@ -72,25 +72,17 @@ pub fn decode(bytes: &[u8]) -> Result<World, DecodeError> {
     }
     let tick = u64::from_le_bytes(reader.array());
     let prng = Prng::new(u64::from_le_bytes(reader.array()));
-    let position = Vec3 {
-        x: reader.i32(),
-        y: reader.i32(),
-        z: reader.i32(),
-    };
-    let velocity_y_mu_per_tick = reader.i32();
+    let position = reader.vec3();
+    let forward = reader.vec3();
+    let [facing_x, facing_z] = reader.array::<2>();
+    let altitude_mu = reader.i32();
+    let velocity_up_mu_per_tick = reader.i32();
     let grounded = match reader.array::<1>()[0] {
         0 => false,
         1 => true,
         _ => return Err(DecodeError::Invalid("grounded is not a bool")),
     };
-    let mut gems = [Gem::default(); GEMS_COUNT];
-    for gem in &mut gems {
-        *gem = Gem {
-            x: reader.i32(),
-            z: reader.i32(),
-        };
-    }
-    let gems_collected = u32::from_le_bytes(reader.array());
+    let distance_walked_mu = u64::from_le_bytes(reader.array());
     assert_eq!(reader.offset, SAVE_BYTES - 4);
 
     let world = World {
@@ -98,12 +90,17 @@ pub fn decode(bytes: &[u8]) -> Result<World, DecodeError> {
         prng,
         player: Player {
             position,
-            position_prev: position,
-            velocity_y_mu_per_tick,
+            forward,
+            facing_x: facing_x as i8,
+            facing_z: facing_z as i8,
+            altitude_mu,
+            velocity_up_mu_per_tick,
             grounded,
+            position_prev: position,
+            forward_prev: forward,
+            altitude_prev_mu: altitude_mu,
         },
-        gems,
-        gems_collected,
+        distance_walked_mu,
     };
     // A checksum only proves the bytes are the ones we wrote. Checking the
     // invariants too means not even a bug in an old build can load as a
@@ -123,6 +120,12 @@ impl Writer {
         self.buffer[self.length..self.length + bytes.len()].copy_from_slice(bytes);
         self.length += bytes.len();
     }
+
+    fn vec3(&mut self, v: Vec3) {
+        self.bytes(&v.x.to_le_bytes());
+        self.bytes(&v.y.to_le_bytes());
+        self.bytes(&v.z.to_le_bytes());
+    }
 }
 
 struct Reader<'a> {
@@ -141,6 +144,14 @@ impl Reader<'_> {
 
     fn i32(&mut self) -> i32 {
         i32::from_le_bytes(self.array())
+    }
+
+    fn vec3(&mut self) -> Vec3 {
+        Vec3 {
+            x: self.i32(),
+            y: self.i32(),
+            z: self.i32(),
+        }
     }
 }
 
@@ -169,8 +180,16 @@ mod tests {
         let world = played_world();
         let decoded = decode(&encode(&world)).expect("valid save");
         assert_eq!(decoded.state_hash(), world.state_hash());
-        assert_eq!(decoded.gems, world.gems);
+        assert_eq!(decoded.player.position, world.player.position);
+        assert_eq!(decoded.player.forward, world.player.forward);
         assert_eq!(decoded.prng, world.prng);
+    }
+
+    #[test]
+    fn version_1_saves_are_rejected() {
+        let mut bytes = encode(&played_world());
+        bytes[4..6].copy_from_slice(&1u16.to_le_bytes());
+        assert_eq!(decode(&bytes), Err(DecodeError::Version));
     }
 
     #[test]

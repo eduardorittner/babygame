@@ -1,6 +1,9 @@
 # babygame
 
-A small 3D game for the phone: walk around, jump and collect gems. Written in
+**Play it: https://eduardorittner.github.io/babygame/**
+
+A small 3D game for the phone: a little character on a tiny round planet.
+Walk all the way around it in about a minute, and jump. Written in
 Rust with [macroquad](https://github.com/not-fl3/macroquad), compiled to
 WebAssembly, and hosted on GitHub Pages. Add it to the iPhone home screen and
 it runs full screen, like an app. It costs nothing to host and needs no App
@@ -11,6 +14,7 @@ Store account.
 ```
 crates/core/   babygame-core: the game. Deterministic, no dependencies, no floats.
   src/world.rs     state + World::tick, the only state transition
+  src/fixed.rs     fixed-point 3D vectors (positions on the planet are unit vectors)
   src/driver.rs    real frames -> fixed 60 Hz ticks, boot/load, autosave
   src/ports.rs     Clock, Entropy, InputSource, Storage: the only doors in
   src/save.rs      fixed-size, versioned, checksummed save format
@@ -52,9 +56,11 @@ determinism or the save format.
 
 ### Rules for code in `crates/core` (TigerStyle, adapted)
 
-- **No floats.** Distances are integer milliunits (`_mu`), time is ticks or
-  `_us`. Floats belong only in the renderer. `clippy::float_arithmetic` is
-  denied.
+- **No floats.** Distances are integer milliunits (`_mu`), directions are
+  fixed-point unit vectors (`ONE` = 2^24 = 1.0), time is ticks or `_us`.
+  Walking on the sphere is "add a small tangent step, renormalize with an
+  integer square root": no trigonometry at run time. Floats belong only in
+  the renderer. `clippy::float_arithmetic` is denied.
 - **No hidden inputs.** No clocks, randomness, I/O, `HashMap`, threads or
   dependencies. New non-determinism gets a new port.
 - **Explicit limits.** Every limit is a named constant in `constants.rs`,
@@ -95,8 +101,8 @@ One-time setup after creating the GitHub repository:
 
 1. Push to `main`.
 2. In the repository's **Settings -> Pages**, set **Source** to **GitHub Actions**.
-3. The game is at `https://<user>.github.io/<repo>/`. On the iPhone, open it in
-   Safari, then **Share -> Add to Home Screen**.
+3. The game is at https://eduardorittner.github.io/babygame/. On the iPhone,
+   open it in Safari, then **Share -> Add to Home Screen**.
 
 Progress is saved in `localStorage` every 5 seconds of play. A home-screen
 app keeps its own storage, and Safari does not clear it after 7 days the way
@@ -105,5 +111,5 @@ it can for a site opened in a normal tab, so play from the icon.
 ## Controls
 
 - **Phone:** put a thumb on the left half of the screen and drag to walk.
-  Tap anywhere else to jump.
+  Tap anywhere else to jump. The camera swings around behind you as you turn.
 - **Desktop:** arrows or WASD to walk, space to jump.

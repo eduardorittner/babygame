@@ -69,11 +69,11 @@ fn simulate(seed: u64) {
     }
 }
 
-/// The world never goes back in time and the gem count never drops.
+/// The world never goes back in time and the distance walked never drops.
 fn check_frame(before: &babygame_core::World, driver: &Driver) {
     let after = driver.world();
     assert!(after.tick >= before.tick);
-    assert!(after.gems_collected >= before.gems_collected);
+    assert!(after.distance_walked_mu >= before.distance_walked_mu);
     assert!(after.check().is_ok());
 }
 

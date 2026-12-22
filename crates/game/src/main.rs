@@ -27,10 +27,12 @@ async fn main() {
     let mut clock = platform::DeviceClock;
     let mut input = platform::DeviceInput::new();
 
+    let scene = render::Scene::new();
+    let mut animation = render::Animation::default();
     let mut driver = Driver::boot(&mut storage, &mut entropy);
     loop {
         let frame = driver.frame(&mut clock, &mut input, &mut storage);
-        render::draw(&driver, &frame, &input);
+        render::draw(&scene, &mut animation, &driver, &frame, &input);
         next_frame().await;
     }
 }

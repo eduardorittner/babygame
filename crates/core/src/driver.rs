@@ -27,7 +27,6 @@ pub enum BootOutcome {
 pub struct Frame {
     pub ticks: u32,
     pub alpha_permille: u32,
-    pub gems_collected: u32,
     pub jumped: bool,
     pub landed: bool,
 }
@@ -99,7 +98,6 @@ impl Driver {
             });
             self.jump_latched = false;
             frame.ticks += 1;
-            frame.gems_collected += events.gems_collected;
             frame.jumped |= events.jumped;
             frame.landed |= events.landed;
         }
