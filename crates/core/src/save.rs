@@ -1,6 +1,6 @@
 //! Save format: fixed size, little-endian, versioned, checksummed.
 //!
-//! Layout (version 6):
+//! Layout (version 7):
 //!   magic "BBYG" | version u16 | tick u64 | prng u64
 //!   | position x,y,z i32 | forward x,y,z i32
 //!   | facing x,y,z i32 | altitude i32 | velocity_up i32 | grounded u8
@@ -19,6 +19,12 @@
 //!   | PETS_COUNT happiness u8 | pet position x,y,z i32 | pet heading x,y,z i32
 //!     (zeros with no pet out)
 //!   | HOME_SLOTS records: furniture u8 | rotation u8 (zeros when empty)
+//!   | stars_earned u32 | flowers_planted u32
+//!   | GARDEN_PLOTS records: flower u8 (0 empty, else kind + 1)
+//!     | planted_tick u64 (0 when empty)
+//!   | laps u32 | best_lap_ticks u32 | lap u8 (0 none, 1 a lap)
+//!     | quadrant u8 | direction i8 | quarters u8 | start_tick u64
+//!     (all zeros with no lap)
 //!   | checksum u32
 //!
 //! The checksum is FNV-1a 32 over every byte before it. Every byte has one
@@ -26,7 +32,11 @@
 //! so a save is the world's canonical encoding and its hash is the world's
 //! state hash.
 //!
-//! Version 5 (before the village) is the version 6 layout with `owned` as a
+//! Version 6 (before the land was cut into areas) is the version 7 layout
+//! without the land section. It loads with the stars of every quest it
+//! finished counted as two (medium), an empty garden and no laps, and with
+//! her, her vehicle and her pet moved into the open land (and out of the
+//! shops that moved there). Version 5 (before the village) is the version 6 layout with `owned` as a
 //! u32 and no village section; it loads outside, with its items, no pet,
 //! and nothing customized or placed. Version 4 (before items) is the
 //! version 5 layout without the gear; it still loads, with the 14 items of
@@ -39,19 +49,20 @@
 //! (the gem arena) is rejected: those saves start a new game.
 
 use crate::constants::{
-    HOME_SLOTS, INPUT_AXIS_MAX, PETS_COUNT, QUESTS_MAX, QUEST_TITLE_BYTES_MAX, SAVE_BYTES_MAX,
-    VEHICLES_COUNT,
+    FLOWER_KINDS, GARDEN_PLOTS, HOME_SLOTS, INPUT_AXIS_MAX, PETS_COUNT, QUESTS_MAX,
+    QUEST_TITLE_BYTES_MAX, SAVE_BYTES_MAX, VEHICLES_COUNT,
 };
 use crate::fixed::{normalize_wide, Vec3};
 use crate::gear::{Gear, ItemId, Pet, Vehicle, VehicleCustom};
 use crate::hash::fnv1a_32;
+use crate::land::{Garden, Lap, Planted, Track};
 use crate::prng::Prng;
 use crate::quest::{Quest, QuestId, QuestLog, QuestTitle, Stars};
 use crate::village::{Home, HouseId, Placed};
 use crate::world::{Player, World};
 
 pub const SAVE_MAGIC: [u8; 4] = *b"BBYG";
-pub const SAVE_VERSION: u16 = 6;
+pub const SAVE_VERSION: u16 = 7;
 const HEADER_BYTES: usize = 4 + 2;
 const WORLD_BYTES: usize = 8 + 8 + 12 + 12 + 12 + 4 + 4 + 1 + 8;
 /// Versions 2 and 3 stored facing in 2 bytes instead of 12.
@@ -63,9 +74,16 @@ const GEAR_BYTES: usize = 8 + 1 + 1 + 1 + 1 + 4 + 12 + 12 + 8;
 const GEAR_BYTES_V5: usize = GEAR_BYTES - 4;
 const VILLAGE_BYTES: usize =
     1 + 1 + 1 + 1 + VEHICLES_COUNT * 2 + PETS_COUNT + 12 + 12 + HOME_SLOTS * 2;
+const LAND_BYTES: usize = 4 + 4 + GARDEN_PLOTS * (1 + 8) + 4 + 4 + 4 + 8;
 const CHECKSUM_BYTES: usize = 4;
-pub const SAVE_BYTES: usize =
-    HEADER_BYTES + WORLD_BYTES + QUEST_LOG_BYTES + GEAR_BYTES + VILLAGE_BYTES + CHECKSUM_BYTES;
+pub const SAVE_BYTES: usize = HEADER_BYTES
+    + WORLD_BYTES
+    + QUEST_LOG_BYTES
+    + GEAR_BYTES
+    + VILLAGE_BYTES
+    + LAND_BYTES
+    + CHECKSUM_BYTES;
+const SAVE_BYTES_V6: usize = SAVE_BYTES - LAND_BYTES;
 const SAVE_BYTES_V5: usize =
     HEADER_BYTES + WORLD_BYTES + QUEST_LOG_BYTES + GEAR_BYTES_V5 + CHECKSUM_BYTES;
 const SAVE_BYTES_V4: usize = SAVE_BYTES_V5 - GEAR_BYTES_V5;
@@ -160,6 +178,28 @@ pub fn encode(world: &World) -> [u8; SAVE_BYTES] {
         }
     }
 
+    writer.bytes(&world.quests.stars_earned.to_le_bytes());
+    writer.bytes(&world.garden.flowers_planted.to_le_bytes());
+    for plot in world.garden.plots {
+        match plot {
+            Some(planted) => {
+                writer.bytes(&[planted.flower + 1]);
+                writer.bytes(&planted.planted_tick.to_le_bytes());
+            }
+            None => writer.length += 9,
+        }
+    }
+    let track = &world.track;
+    writer.bytes(&track.laps.to_le_bytes());
+    writer.bytes(&track.best_lap_ticks.to_le_bytes());
+    match track.lap {
+        Some(lap) => {
+            writer.bytes(&[1, lap.quadrant, lap.direction as u8, lap.quarters]);
+            writer.bytes(&lap.start_tick.to_le_bytes());
+        }
+        None => writer.length += 12,
+    }
+
     let checksum = fnv1a_32(&writer.buffer[..writer.length]);
     writer.bytes(&checksum.to_le_bytes());
     assert_eq!(writer.length, SAVE_BYTES);
@@ -180,6 +220,7 @@ pub fn decode(bytes: &[u8]) -> Result<World, DecodeError> {
         3 => SAVE_BYTES_V3,
         4 => SAVE_BYTES_V4,
         5 => SAVE_BYTES_V5,
+        6 => SAVE_BYTES_V6,
         SAVE_VERSION => SAVE_BYTES,
         _ => return Err(DecodeError::Version),
     };
@@ -218,14 +259,23 @@ pub fn decode(bytes: &[u8]) -> Result<World, DecodeError> {
         5 => reader.gear(false)?,
         _ => reader.gear(true)?,
     };
-    let (inside, home) = if version == SAVE_VERSION {
+    let (inside, home) = if version >= 6 {
         reader.village(&mut gear)?
     } else {
         (None, Home::new())
     };
+    let (stars_earned, garden, track) = if version == SAVE_VERSION {
+        reader.land()?
+    } else {
+        // Before areas, nobody counted stars: count every quest as medium.
+        let stars = quests.quests_completed.saturating_mul(2);
+        (stars, Garden::new(), Track::default())
+    };
+    let mut quests = quests;
+    quests.stars_earned = stars_earned;
     assert_eq!(reader.offset, bytes.len() - CHECKSUM_BYTES);
 
-    let world = World {
+    let mut world = World {
         tick,
         prng,
         player: Player {
@@ -247,12 +297,38 @@ pub fn decode(bytes: &[u8]) -> Result<World, DecodeError> {
         distance_ridden_mu,
         inside,
         home,
+        garden,
+        track,
     };
+    // Settling moves things with vector math that expects unit vectors:
+    // a save broken there is left for `check` to reject.
+    if version < SAVE_VERSION && vectors_are_units(&world) {
+        world.settle_into_land();
+    }
     // A checksum only proves the bytes are the ones we wrote. Checking the
     // invariants too means not even a bug in an old build can load as a
     // world that later trips an assertion.
     world.check().map_err(DecodeError::Invalid)?;
     Ok(world)
+}
+
+fn vectors_are_units(world: &World) -> bool {
+    let player = &world.player;
+    let vehicle = world
+        .gear
+        .vehicle
+        .is_none_or(|v| v.position.is_unit() && v.heading.is_unit());
+    let pet = world
+        .gear
+        .pet
+        .is_none_or(|p| p.position.is_unit() && p.heading.is_unit());
+    player.position.is_unit()
+        && player.forward.is_unit()
+        && player.facing.is_unit()
+        && player.forward.is_orthogonal_to(player.position)
+        && player.facing.is_orthogonal_to(player.position)
+        && vehicle
+        && pet
 }
 
 /// The world direction a version 2 or 3 facing meant: stick percentages,
@@ -373,6 +449,7 @@ impl Reader<'_> {
             next_id,
             coins,
             quests_completed,
+            0,
         ))
     }
 
@@ -455,6 +532,47 @@ impl Reader<'_> {
             };
         }
         Ok((inside, home))
+    }
+
+    /// Stars earned, the garden and the track. Layout only, like `gear`.
+    fn land(&mut self) -> Result<(u32, Garden, Track), DecodeError> {
+        let stars_earned = self.u32();
+        let mut garden = Garden::new();
+        garden.flowers_planted = self.u32();
+        for plot in garden.plots.iter_mut() {
+            let [flower] = self.array::<1>();
+            let planted_tick = u64::from_le_bytes(self.array());
+            *plot = match flower {
+                0 if planted_tick == 0 => None,
+                0 => return Err(DecodeError::Invalid("an empty plot has a planting time")),
+                code if code > FLOWER_KINDS => {
+                    return Err(DecodeError::Invalid("a flower that does not exist"))
+                }
+                code => Some(Planted {
+                    flower: code - 1,
+                    planted_tick,
+                }),
+            };
+        }
+        let mut track = Track {
+            laps: self.u32(),
+            best_lap_ticks: self.u32(),
+            lap: None,
+        };
+        let [present, quadrant, direction, quarters] = self.array::<4>();
+        let start_tick = u64::from_le_bytes(self.array());
+        track.lap = match present {
+            0 if [quadrant, direction, quarters] == [0; 3] && start_tick == 0 => None,
+            0 => return Err(DecodeError::Invalid("no lap, but lap bytes")),
+            1 => Some(Lap {
+                quadrant,
+                direction: direction as i8,
+                quarters,
+                start_tick,
+            }),
+            _ => return Err(DecodeError::Invalid("lap is not a bool")),
+        };
+        Ok((stars_earned, garden, track))
     }
 }
 
@@ -564,8 +682,40 @@ mod tests {
                 ..Input::IDLE
             });
         }
+        // Flowers in the garden, laps on the track. One two-star quest
+        // was finished, as old saves count it.
+        assert_eq!(world.quests.stars_earned, 2);
+        world.garden.flowers_planted = 3;
+        world.garden.plots[2] = Some(Planted {
+            flower: 1,
+            planted_tick: world.tick - 5,
+        });
+        world.track = Track {
+            laps: 2,
+            best_lap_ticks: 900,
+            lap: Some(Lap {
+                quadrant: 2,
+                direction: -1,
+                quarters: 1,
+                start_tick: world.tick - 10,
+            }),
+        };
         world.assert_invariants();
         world
+    }
+
+    /// Where the land section starts in version 7.
+    const LAND_OFFSET: usize = SAVE_BYTES_V6 - CHECKSUM_BYTES;
+
+    /// `world` in the version 6 layout: no land section.
+    fn encode_v6(world: &World) -> Vec<u8> {
+        let v7 = encode(world);
+        let mut v6 = v7[..LAND_OFFSET].to_vec();
+        v6.extend_from_slice(&[0; CHECKSUM_BYTES]);
+        v6[4..6].copy_from_slice(&6u16.to_le_bytes());
+        assert_eq!(v6.len(), SAVE_BYTES_V6);
+        reseal(&mut v6);
+        v6
     }
 
     /// Where the gear section starts in versions 5 and 6.
@@ -573,9 +723,9 @@ mod tests {
 
     /// `world` in the version 5 layout: `owned` in 4 bytes, no village.
     fn encode_v5(world: &World) -> Vec<u8> {
-        let v6 = encode(world);
-        let mut v5 = v6[..GEAR_OFFSET + 4].to_vec();
-        v5.extend_from_slice(&v6[GEAR_OFFSET + 8..GEAR_OFFSET + GEAR_BYTES]);
+        let v7 = encode(world);
+        let mut v5 = v7[..GEAR_OFFSET + 4].to_vec();
+        v5.extend_from_slice(&v7[GEAR_OFFSET + 8..GEAR_OFFSET + GEAR_BYTES]);
         v5.extend_from_slice(&[0; CHECKSUM_BYTES]);
         v5[4..6].copy_from_slice(&5u16.to_le_bytes());
         assert_eq!(v5.len(), SAVE_BYTES_V5);
@@ -620,6 +770,9 @@ mod tests {
         assert_eq!(decoded.distance_ridden_mu, world.distance_ridden_mu);
         assert_eq!(decoded.home, world.home);
         assert_eq!(decoded.inside, world.inside);
+        assert_eq!(decoded.garden, world.garden);
+        assert_eq!(decoded.track, world.track);
+        assert_eq!(decoded.quests.stars_earned, 2);
         assert!(decoded.gear.pet.is_some());
         let titles: Vec<&str> = decoded.quests.quests().map(|q| q.title.as_str()).collect();
         assert_eq!(titles, ["lavar a louça 🍽️", "laundry"]);
@@ -684,6 +837,75 @@ mod tests {
     }
 
     #[test]
+    fn version_6_saves_load_with_stars_counted_and_moved_into_the_open_land() {
+        let mut world = played_world();
+        world.garden = Garden::new();
+        world.track = Track::default();
+        // One quest finished: two stars, area 1 only.
+        world.quests.stars_earned = 2;
+        let loaded = decode(&encode_v6(&world)).expect("version 6 still loads");
+        assert_eq!(loaded.state_hash(), world.state_hash());
+
+        // Out where area 3 is now, inside the garage that stood on the
+        // plaza: she comes back to the edge of area 1, outside.
+        let far = crate::land::surface_point(60_000, crate::land::quarter_turns(3));
+        let mut far_world = world;
+        far_world.player.riding = false;
+        far_world.player.ride_speed_mu_per_tick = 0;
+        far_world.gear.vehicle = None;
+        far_world.gear.pet = None;
+        far_world.track.lap = None;
+        let mut bytes = encode_v6(&far_world);
+        let position = HEADER_BYTES + 8 + 8;
+        for (index, value) in [far.x, far.y, far.z].into_iter().enumerate() {
+            bytes[position + 4 * index..position + 4 * index + 4]
+                .copy_from_slice(&value.to_le_bytes());
+        }
+        let forward = Vec3::UP.tangent_to(far);
+        for (index, value) in [forward.x, forward.y, forward.z].into_iter().enumerate() {
+            let at = position + 12 + 4 * index;
+            bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+            bytes[at + 12..at + 16].copy_from_slice(&value.to_le_bytes());
+        }
+        let inside = GEAR_OFFSET + GEAR_BYTES;
+        bytes[inside] = HouseId::Garage.code();
+        reseal(&mut bytes);
+        let loaded = decode(&bytes).expect("still loads");
+        assert_eq!(crate::land::section_of(loaded.player.position), 1);
+        assert!(crate::land::at_border(loaded.player.position, 1));
+        assert_eq!(loaded.inside, None);
+        assert_eq!(loaded.quests.stars_earned, 2);
+    }
+
+    #[test]
+    fn non_canonical_land_bytes_are_rejected() {
+        let bytes = encode(&played_world());
+        let plots = LAND_OFFSET + 8;
+        let lap = plots + GARDEN_PLOTS * 9 + 8;
+        let cases: [(usize, u8, &str); 6] = [
+            (
+                plots + 2 * 9,
+                FLOWER_KINDS + 1,
+                "a flower that does not exist",
+            ),
+            (plots + 1, 1, "an empty plot with a time"),
+            (plots + 2 * 9 + 8, 0xff, "a flower planted in the future"),
+            (lap, 2, "lap is not a bool"),
+            (lap + 1, 4, "a fifth quarter"),
+            (lap + 2, 2, "going round both ways"),
+        ];
+        for (index, value, case) in cases {
+            let mut corrupt = bytes;
+            corrupt[index] = value;
+            reseal(&mut corrupt);
+            assert!(
+                matches!(decode(&corrupt), Err(DecodeError::Invalid(_))),
+                "{case} accepted"
+            );
+        }
+    }
+
+    #[test]
     fn version_5_saves_load_with_their_items_and_no_village() {
         let world = played_world_before_shops();
         let loaded = decode(&encode_v5(&world)).expect("version 5 still loads");
@@ -735,6 +957,7 @@ mod tests {
         on_foot.player.riding = false;
         on_foot.player.ride_speed_mu_per_tick = 0;
         on_foot.gear.vehicle = None;
+        on_foot.track.lap = None;
         let mut corrupt = encode(&on_foot);
         corrupt[gear + 16] = 1;
         reseal(&mut corrupt);
@@ -752,7 +975,7 @@ mod tests {
         let home = pet_position + 24;
         let bed = id("cama_nuvem").0;
         let cases: [(usize, u8, &str); 11] = [
-            (village, 5, "inside a house that does not exist"),
+            (village, 6, "inside a house that does not exist"),
             (village + 1, id("bicicleta").0, "a bike walking as a pet"),
             (village + 1, id("coelhinho").0, "a pet she does not own"),
             (village + 2, id("bolsa_coracao").0, "a purse on the pet"),

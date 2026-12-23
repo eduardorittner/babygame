@@ -1,15 +1,17 @@
-//! The village: four houses around a plaza at the planet's north pole.
+//! The village: her house and the boutique on the plaza at the planet's
+//! north pole, and a shop in each of the next three areas (`land.rs`).
 //!
-//! - Her house (`Home`): she decorates it with furniture on a 3 by 3 grid
-//!   of spots, buys more furniture there, and changes outfits in its
-//!   wardrobe (the only place she can).
-//! - The boutique sells outfits and accessories.
-//! - The garage sells vehicles, paints them and upgrades them.
-//! - The pet shop sells pets, pet accessories and treats.
+//! - Her house (`Home`, area 1): she decorates it with furniture on a 3 by
+//!   3 grid of spots, buys more furniture there, and changes outfits in
+//!   its wardrobe (the only place she can).
+//! - The boutique (area 1) sells outfits.
+//! - The pet shop (area 2) sells pets, pet accessories and treats.
+//! - The accessory shop (area 3) sells accessories, the hoe among them.
+//! - The garage (area 4) sells vehicles, paints them and upgrades them.
 //!
 //! Each house is a circle on the surface she can't walk or ride into. She
-//! goes in through the door, which faces the plaza, when she stands close
-//! to it on foot. Inside, the world keeps ticking but she stays put; the
+//! goes in through the door, which faces the north pole, when she stands
+//! close to it on foot. Inside, the world keeps ticking but she stays put; the
 //! shell shows the house's menu until she leaves.
 //!
 //! Buying, painting, decorating, entering and leaving are commands, like
@@ -17,8 +19,9 @@
 //! a refused one changes nothing.
 
 use crate::constants::*;
-use crate::fixed::{normalize_wide, Vec3};
+use crate::fixed::Vec3;
 use crate::gear::{self, ItemId, ItemKind};
+use crate::land;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum HouseId {
@@ -26,6 +29,7 @@ pub enum HouseId {
     Boutique,
     Garage,
     PetShop,
+    Accessories,
 }
 
 pub const HOUSE_IDS: [HouseId; HOUSES_COUNT] = [
@@ -33,6 +37,7 @@ pub const HOUSE_IDS: [HouseId; HOUSES_COUNT] = [
     HouseId::Boutique,
     HouseId::Garage,
     HouseId::PetShop,
+    HouseId::Accessories,
 ];
 
 impl HouseId {
@@ -43,6 +48,7 @@ impl HouseId {
             HouseId::Boutique => 2,
             HouseId::Garage => 3,
             HouseId::PetShop => 4,
+            HouseId::Accessories => 5,
         }
     }
 
@@ -57,41 +63,50 @@ impl HouseId {
             HouseId::Boutique => "boutique",
             HouseId::Garage => "garagem",
             HouseId::PetShop => "pet_shop",
+            HouseId::Accessories => "acessorios",
         }
     }
 
-    /// Whether this house sells items of `kind`.
-    pub fn sells(self, kind: ItemKind) -> bool {
-        matches!(
-            (self, kind),
-            (HouseId::Home, ItemKind::Furniture)
-                | (HouseId::Boutique, ItemKind::Outfit | ItemKind::Accessory)
-                | (HouseId::Garage, ItemKind::Vehicle)
-                | (HouseId::PetShop, ItemKind::Pet | ItemKind::PetAccessory)
-        )
+    /// Whether this house sells `item`. Things that are found, not
+    /// bought (the bunny), cost nothing and are in no shop.
+    pub fn sells(self, item: &gear::Item) -> bool {
+        item.price_coins > 0
+            && matches!(
+                (self, item.kind),
+                (HouseId::Home, ItemKind::Furniture)
+                    | (HouseId::Boutique, ItemKind::Outfit)
+                    | (HouseId::Accessories, ItemKind::Accessory)
+                    | (HouseId::Garage, ItemKind::Vehicle)
+                    | (HouseId::PetShop, ItemKind::Pet | ItemKind::PetAccessory)
+            )
+    }
+
+    /// How far from the north pole the house stands, and in which
+    /// direction around it, in eighths of a turn from +x toward +z. The
+    /// shops out in the other areas stand where the straight way from the
+    /// plaza passes no other house.
+    fn site(self) -> (i32, i64) {
+        match self {
+            HouseId::Home => (14_000, 0),
+            HouseId::Boutique => (14_000, 2),
+            HouseId::PetShop => (36_000, 6),
+            HouseId::Accessories => (60_000, 1),
+            HouseId::Garage => (84_000, 4),
+        }
     }
 
     /// The middle of the house: a unit vector, like positions.
     pub fn center(self) -> Vec3 {
-        // Around the pole, a quarter turn apart: at angle a from the pole,
-        // the direction is (sin a cos t, cos a, sin a sin t).
-        let angle = gear::surface_angle(HOUSE_DISTANCE_MU);
-        let one = i64::from(ONE);
-        // sin and cos of a small angle, to the precision positions need
-        // (a < 0.5 rad, so the next terms are below 1e-3 relative).
-        let sin = angle - angle * angle / one * angle / one / 6;
-        let cos =
-            one - angle * angle / one / 2 + angle * angle / one * angle / one * angle / one / 24;
-        let (x, z) = match self {
-            HouseId::Home => (sin, 0),
-            HouseId::Boutique => (0, sin),
-            HouseId::Garage => (-sin, 0),
-            HouseId::PetShop => (0, -sin),
-        };
-        normalize_wide(x, cos, z)
+        let (distance_mu, eighths) = self.site();
+        land::surface_point(distance_mu, eighths * land::PI / 4)
     }
 
-    /// The door: on the wall, facing the plaza.
+    /// The area the house is in.
+    pub fn section(self) -> u8 {
+        land::section_of(self.center())
+    }
+
+    /// The door: on the wall, facing the north pole.
     pub fn door(self) -> Vec3 {
         let center = self.center();
         gear::step_along(center, Vec3::UP.tangent_to(center), HOUSE_RADIUS_MU)
@@ -220,6 +235,16 @@ pub enum VillageCommand {
     Rotate {
         slot: u8,
     },
+    /// Plants a flower in the garden plot she stands on, with the hoe in
+    /// hand.
+    Plant {
+        plot: u8,
+    },
+    /// Digs up the flower in the plot she stands on (picking it, if it
+    /// bloomed), with the hoe in hand.
+    Dig {
+        plot: u8,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -232,6 +257,8 @@ pub enum VillageOutcome {
     Placed,
     Removed,
     Rotated,
+    Planted { flower: u8 },
+    Dug,
 }
 
 /// Why a village command was refused. Operating errors, never bugs.
@@ -257,4 +284,8 @@ pub enum VillageError {
     FullyUpgraded,
     UnknownSlot,
     EmptySlot,
+    /// Gardening needs the hoe in her hand.
+    NoHoe,
+    /// Something already grows in that plot.
+    PlotTaken,
 }

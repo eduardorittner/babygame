@@ -2,7 +2,8 @@
 //! accessories. The catalog is fixed in code; what the player owns, wears
 //! and has out on the planet is part of the `World` and of the save.
 //!
-//! Items are bought with coins in the village's shops (see `village.rs`).
+//! Items are bought with coins in the village's shops (see `village.rs`),
+//! except the bunny, found on the mountain (see `land.rs`).
 //! Outfits and accessories only change how she looks, so the core only
 //! keeps which one is on. Vehicles change the rules: each one has its own
 //! top speed, acceleration and steering, and riding one replaces walking
@@ -62,7 +63,7 @@ pub struct Item {
     pub kind: ItemKind,
     /// Stable name the shell uses to find the item's model and text.
     pub key: &'static str,
-    /// What it costs in its shop.
+    /// What it costs in its shop; 0 for what is found, not sold.
     pub price_coins: u64,
     /// `Some` exactly for vehicles.
     pub vehicle: Option<VehicleStats>,
@@ -153,13 +154,21 @@ pub const ITEMS: [Item; ITEMS_COUNT] = [
     // Pets.
     item(23, PetKind, "gatinho", 200),
     item(24, PetKind, "cachorrinho", 200),
-    item(25, PetKind, "coelhinho", 150),
+    // Not sold: she finds it on top of the mountain (`land.rs`).
+    item(25, PetKind, "coelhinho", 0),
     // Pet accessories.
     item(26, PetAccessory, "coleira_coracao", 30),
     item(27, PetAccessory, "lacinho_pet", 25),
     item(28, PetAccessory, "capinha_pet", 45),
     item(29, PetAccessory, "chapeuzinho_pet", 35),
+    // Held like an accessory; with it in hand she gardens.
+    item(30, Accessory, "enxada", 20),
 ];
+
+/// The bunny on the mountain.
+pub const BUNNY: ItemId = ItemId(25);
+/// The hoe, for the garden.
+pub const HOE: ItemId = ItemId(30);
 
 /// Vehicle colors at the garage. 0 is the vehicle's own color; the shell
 /// draws the others by swapping its main color.
@@ -293,7 +302,8 @@ impl Gear {
         id.item().is_some() && self.owned & id.bit() != 0
     }
 
-    /// Marks an item as hers. Only the shops call this.
+    /// Marks an item as hers. Only the shops, and finding the bunny, call
+    /// this.
     pub fn give(&mut self, id: ItemId) {
         assert!(!self.owns(id));
         self.owned |= id.bit();
@@ -533,7 +543,7 @@ mod tests {
             assert_eq!(item.id.item(), Some(item));
             assert_eq!(item_by_key(item.key), Some(item));
             assert_eq!(item.vehicle.is_some(), item.kind == ItemKind::Vehicle);
-            assert!(item.price_coins > 0);
+            assert_eq!(item.price_coins == 0, item.id == BUNNY);
             if let Some(stats) = item.vehicle {
                 assert!(stats.speed_max_mu_per_tick > PLAYER_SPEED_MU_PER_TICK);
                 // Fully upgraded, still within the limit (it asserts).
@@ -547,7 +557,7 @@ mod tests {
         assert_eq!(ItemId(ITEMS_COUNT as u8 + 1).item(), None);
         let count = |kind| ITEMS.iter().filter(|item| item.kind == kind).count();
         assert_eq!(count(ItemKind::Outfit), 6);
-        assert_eq!(count(ItemKind::Accessory), 5);
+        assert_eq!(count(ItemKind::Accessory), 6);
         assert_eq!(count(ItemKind::Vehicle), VEHICLES_COUNT);
         assert_eq!(count(ItemKind::Furniture), 8);
         assert_eq!(count(ItemKind::Pet), PETS_COUNT);
@@ -559,6 +569,8 @@ mod tests {
             item_by_key("coelhinho").and_then(|i| i.id.pet_index()),
             Some(2)
         );
+        assert_eq!(item_by_key("coelhinho").map(|i| i.id), Some(BUNNY));
+        assert_eq!(item_by_key("enxada").map(|i| i.id), Some(HOE));
     }
 
     #[test]

@@ -7,6 +7,7 @@ mod model;
 mod platform;
 mod quests;
 mod render;
+mod scenery;
 mod storage;
 
 use babygame_core::{Driver, Input, InputSource};

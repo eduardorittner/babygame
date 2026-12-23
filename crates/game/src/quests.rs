@@ -122,9 +122,16 @@ fn show(log: &QuestLog, feedback: Feedback) {
 /// The menu's whole state. Titles need only `"` and `\` escaped: the core
 /// refuses control characters.
 fn state_json(log: &QuestLog, feedback: Feedback) -> String {
+    // The land opens with stars: which areas are open, and how many
+    // stars the next one still needs.
+    let missing = babygame_core::land::stars_to_next_section(log.stars_earned)
+        .map_or("null".to_owned(), |stars| stars.to_string());
     let mut json = format!(
-        "{{\"coins\":{},\"completed\":{},\"quests\":[",
-        log.coins, log.quests_completed
+        "{{\"coins\":{},\"completed\":{},\"area\":{},\"areas\":{},\"stars_missing\":{missing},\"quests\":[",
+        log.coins,
+        log.quests_completed,
+        babygame_core::land::sections_unlocked(log.stars_earned),
+        babygame_core::constants::SECTIONS_COUNT
     );
     for (index, quest) in log.quests().enumerate() {
         let title = quest

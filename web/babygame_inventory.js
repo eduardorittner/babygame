@@ -29,6 +29,8 @@
   const OP_PLACE = 15;
   const OP_REMOVE = 16;
   const OP_ROTATE = 17;
+  const OP_PLANT = 18;
+  const OP_DIG = 19;
 
   const MOUNT_HIDDEN = 0;
   const MOUNT_RIDING = 2;
@@ -65,6 +67,7 @@
     lacinho_pet: "Lacinho",
     capinha_pet: "Capinha de Bolinhas",
     chapeuzinho_pet: "Chapeuzinho de Festa",
+    enxada: "Enxadinha de Jardim",
   };
 
   const PAINT_NAMES = {
@@ -81,6 +84,7 @@
     boutique: { title: "Boutique", door: "Entrar na Boutique" },
     garagem: { title: "Garagem", door: "Entrar na Garagem" },
     pet_shop: { title: "Pet Shop", door: "Entrar no Pet Shop" },
+    acessorios: { title: "Ateliê de Acessórios", door: "Entrar no Ateliê" },
   };
 
   const TABS = [
@@ -215,9 +219,12 @@
       type: "button",
       hidden: "",
       onclick: () => {
+        // The order of HOUSES is the core's house codes, from 1.
         const code = Object.keys(HOUSES).indexOf(state.door) + 1;
         if (code > 0) {
           send(OP_ENTER, code);
+        } else if (state.plot !== null && state.plot !== undefined) {
+          send(state.growing === null ? OP_PLANT : OP_DIG, state.plot);
         }
       },
     });
@@ -382,8 +389,13 @@
       return card(item, below, false);
     }
 
+    // What the house she is in sells, of these kinds.
     function shop(kinds) {
-      return cardGrid(state.items.filter((item) => kinds.includes(item.kind)).map(shopCard));
+      return cardGrid(
+        state.items
+          .filter((item) => item.shop === state.inside && kinds.includes(item.kind))
+          .map(shopCard)
+      );
     }
 
     function home() {
@@ -499,8 +511,13 @@
           ...(pet ? [button(`Dar petisco pro ${nameOf(pet)}`, "q-secondary", OP_FEED, 0, 0, state.treats > 0)] : []),
         ]),
       ];
+      const bunny = state.items.find((item) => item.kind === "pet" && item.shop === null);
+      const bunnyHint =
+        bunny && !bunny.owned
+          ? [element("p", { class: "i-hint q-paper", text: "O coelhinho não tá à venda: ele te espera lá no topo da montanha!" })]
+          : [];
       return [
-        section("Bichinhos", [shop(["pet"])]),
+        section("Bichinhos", [shop(["pet"]), ...bunnyHint]),
         section("Acessórios pet", [shop(["pet_accessory"])]),
         section("Petiscos", treats),
       ];
@@ -514,10 +531,12 @@
         state.inside === "casa"
           ? home()
           : state.inside === "boutique"
-            ? [section("Roupinhas", [shop(["outfit"])]), section("Acessórios", [shop(["accessory"])])]
-            : state.inside === "garagem"
-              ? garage()
-              : petShop();
+            ? [section("Roupinhas", [shop(["outfit"])])]
+            : state.inside === "acessorios"
+              ? [section("Acessórios", [shop(["accessory"])])]
+              : state.inside === "garagem"
+                ? garage()
+                : petShop();
       const scroll = houseView.scrollTop;
       houseView.replaceChildren(...contents);
       houseView.scrollTop = scroll;
@@ -541,9 +560,14 @@
       mountButton.hidden = mountState === MOUNT_HIDDEN;
       mountButton.textContent = mountState === MOUNT_RIDING ? "Descer" : "Subir!";
       mountButton.classList.toggle("i-mount-off", mountState === MOUNT_RIDING);
+      // At a door: go in. On a garden plot: plant, or dig up (pick, once
+      // it bloomed).
       const house = HOUSES[state.door];
-      doorButton.hidden = !house;
-      doorButton.textContent = house ? house.door : "";
+      const onPlot = !house && state.plot !== null && state.plot !== undefined;
+      const gardenLabel =
+        state.growing === null ? "Plantar florzinha 🌱" : state.growing >= 2 ? "Colher 🌸" : "Arrancar mudinha";
+      doorButton.hidden = !house && !onPlot;
+      doorButton.textContent = house ? house.door : onPlot ? gardenLabel : "";
       doorButton.classList.toggle("i-door-raised", !mountButton.hidden);
       if (inside) {
         renderHouse();
@@ -576,6 +600,8 @@
         painted: "Pintura novinha!",
         upgraded: "Turbinado! Agora vai mais rápido.",
         placed: "Ficou lindo aqui!",
+        planted: "Plantou! Volta daqui a pouquinho pra ver ela crescer.",
+        dug: "Pronto, cantinho livre pra plantar de novo!",
       };
       if (feedback.kind === "summoned" || feedback.kind === "pet_called") {
         // Back to the game, where it is waiting by her.
@@ -687,7 +713,7 @@
 
   miniquad_add_plugin({
     name: "babygame_inventory",
-    version: 2,
+    version: 3,
     register_plugin: function (importObject) {
       importObject.env.babygame_inventory_show = show;
       importObject.env.babygame_inventory_show_mount = showMount;

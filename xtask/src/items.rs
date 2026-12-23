@@ -48,6 +48,7 @@ pub(crate) const STRAWBERRY: Color = [0.85, 0.05, 0.16];
 pub(crate) const MINT: Color = [0.35, 0.85, 0.65];
 pub(crate) const LILAC: Color = [0.62, 0.45, 0.95];
 const TIRE: Color = [0.03, 0.03, 0.035];
+const HOE_WOOD: Color = [0.62, 0.40, 0.24];
 
 /// How far cloth stands off the fur, in meters.
 const CLOTH: f64 = 0.018;
@@ -75,6 +76,7 @@ pub fn models() -> Vec<(&'static str, Vec<Part>)> {
         ("mochila_morcego", mochila_morcego()),
         ("oculos_coracao", oculos_coracao()),
         ("sombrinha_renda", sombrinha_renda()),
+        ("enxada", enxada()),
         ("bicicleta", bicicleta()),
         ("patinete", patinete()),
         ("carrinho_rosa", carrinho_rosa()),
@@ -872,6 +874,32 @@ fn sombrinha_renda() -> Vec<Part> {
             ),
             ("chrome", rod(add(grip, scale(axis, 0.02)), tip, 0.011)),
         ],
+    )]
+}
+
+/// A little garden hoe, held in her right paw like a walking stick: a
+/// wooden handle with a pink grip, and a flat blade by the ground.
+fn enxada() -> Vec<Part> {
+    let (_, paw) = character::arm(-1.0);
+    let grip = add(paw, [0.0, 0.0, 0.03]);
+    let top = add(grip, [0.02, 0.24, -0.1]);
+    let bottom = add(grip, [-0.04, -0.25, 0.2]);
+    let blade_center = add(bottom, [0.0, -0.01, 0.07]);
+    let handle = round_cone(top, bottom, 0.02, 0.018);
+    let blade = slab(blade_center, [0.1, 0.016, 0.07]);
+    let field = union(vec![handle, blade.clone()]);
+    let band = ellipsoid(grip, [0.06, 0.07, 0.06]);
+    vec![part(
+        "arm_right",
+        ARM_RIGHT,
+        vec![painted(
+            &field,
+            add(paw, [-0.2, -0.36, -0.2]),
+            add(paw, [0.2, 0.34, 0.4]),
+            0.012,
+            &[(grown(blade, 0.004), STONE), (band, PINK)],
+            HOE_WOOD,
+        )],
     )]
 }
 

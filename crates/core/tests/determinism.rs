@@ -10,8 +10,9 @@
 
 mod support;
 
-use babygame_core::constants::{DOOR_RANGE_MU, TICKS_PER_SECOND};
-use babygame_core::gear::{item_by_key, toward, ItemId, ITEMS, OWNED_ALL};
+use babygame_core::constants::{DOOR_RANGE_MU, STARS_PER_SECTION, TICKS_PER_SECOND};
+use babygame_core::gear::{item_by_key, toward, ItemId, BUNNY, HOE, ITEMS, OWNED_ALL};
+use babygame_core::land;
 use babygame_core::world::surface_chord_mu;
 use babygame_core::{
     Driver, GearCommand, HouseId, Input, ItemKind, Prng, Vec3, VillageCommand, World,
@@ -22,26 +23,30 @@ const GOLDEN_SEED: u64 = 20_261_221;
 /// Ten minutes of play at 60 ticks per second.
 const GOLDEN_TICKS: u32 = 36_000;
 
-// Changed with the village (save format v6). The world hash is the hash
-// of the save bytes, and a save now stores 64-bit item ownership and a
-// village section, and a new game no longer owns every item.
-// - golden_world: the run did not change. It walks the same 1_769_640 mu,
-//   never comes within 25 m of a house, and the same world written in the
-//   version 5 layout (with the 14 items it used to own) hashes to
-//   0xe28f_c912_9081_c95b, the value before this change.
-// - golden_driver: the simulated player walks randomly for 15 minutes and
-//   now bumps into a house. With the walls switched off, the version 5
-//   layout reproduces the old 0xd5ba_fc51_9cf9_1953 exactly.
-// - golden_ride: same distance ridden (970_916 mu), same 132 mounts and 44
-//   summons; the script now also brings a cat along, which is in the hash.
-const GOLDEN_WORLD_HASH: u64 = 0xb26d_7f62_a0c1_1d1a;
+// Changed with the land's five areas (save format v7). The world hash is
+// the hash of the save bytes, and a save now has a land section (stars
+// earned, garden, track); a new game now starts on the plaza looking at
+// her house instead of at a random spot, and only area 1 is open.
+// - golden_world: same distance walked. Started where the old random
+//   spawn put her, with every area open, and written in the version 6
+//   layout, the run hashes to 0xb26d_7f62_a0c1_1d1a, the value before.
+// - golden_ride: the same check (with the 29 items that existed then)
+//   gives the old 0xe27c_0f45_f685_dfd2 and 970_916 mu ridden.
+// - golden_driver: the random walker bumps into a house. House centers
+//   are now placed with a full integer sine series instead of a
+//   short one (about 2 mm apart), and two shops moved out to the new
+//   areas. With the old spot, all areas open, the old house formula and
+//   positions, and no bunny to find, the version 6 layout reproduces the
+//   old 0x2b3b_60e3_32da_2f64 exactly.
+// - golden_village: a new script (five shops, the bunny, the garden).
+const GOLDEN_WORLD_HASH: u64 = 0x097e_cb54_ba26_3a51;
 const GOLDEN_WORLD_WALKED_MU: u64 = 1_769_640;
-const GOLDEN_DRIVER_HASH: u64 = 0x2b3b_60e3_32da_2f64;
+const GOLDEN_DRIVER_HASH: u64 = 0x43e1_4205_2ab1_697c;
 // Ten minutes of riding all three vehicles: see `golden_ride`.
-const GOLDEN_RIDE_HASH: u64 = 0xe27c_0f45_f685_dfd2;
-const GOLDEN_RIDE_RIDDEN_MU: u64 = 970_916;
+const GOLDEN_RIDE_HASH: u64 = 0x2158_1c21_3aab_0bc4;
+const GOLDEN_RIDE_RIDDEN_MU: u64 = 927_829;
 // A day in the village: see `golden_village`.
-const GOLDEN_VILLAGE_HASH: u64 = 0xb8e1_fa95_429e_d718;
+const GOLDEN_VILLAGE_HASH: u64 = 0xfe70_bf79_aeb9_4d3e;
 
 /// Inputs straight from a PRNG, held for 20 ticks each.
 fn scripted_run(seed: u64, ticks: u32, world: World) -> World {
@@ -165,24 +170,21 @@ fn walk_to(world: &mut World, target: Vec3, close_mu: i64) {
     panic!("never got there");
 }
 
-/// A day in the village: she walks to each house by way of the plaza,
-/// goes in, shops, decorates and changes clothes, and the dog she buys
-/// follows her to the next house.
+/// A day in the village with every area open: she walks to each house
+/// by way of the plaza, goes in, shops, decorates and changes clothes, and
+/// the dog she buys follows her to the next house. Then she climbs the
+/// mountain for the bunny, plants flowers with the hoe, and rides.
 #[test]
 fn golden_village() {
     let mut world = World::new(GOLDEN_SEED);
     world.quests.coins = 3_000;
-    let visits: [(HouseId, &[VillageCommand]); 4] = [
+    world.quests.stars_earned = 4 * STARS_PER_SECTION;
+    let visits: [(HouseId, &[VillageCommand]); 5] = [
         (
             HouseId::Boutique,
-            &[
-                VillageCommand::Buy {
-                    item: id("vestido_gotico"),
-                },
-                VillageCommand::Buy {
-                    item: id("mochila_morcego"),
-                },
-            ],
+            &[VillageCommand::Buy {
+                item: id("vestido_gotico"),
+            }],
         ),
         (
             HouseId::PetShop,
@@ -194,6 +196,15 @@ fn golden_village() {
                     item: id("capinha_pet"),
                 },
                 VillageCommand::BuyTreats,
+            ],
+        ),
+        (
+            HouseId::Accessories,
+            &[
+                VillageCommand::Buy {
+                    item: id("mochila_morcego"),
+                },
+                VillageCommand::Buy { item: HOE },
             ],
         ),
         (
@@ -266,6 +277,19 @@ fn golden_village() {
             }
         }
     }
+    // Up the mountain: the bunny is hers.
+    walk_to(&mut world, land::mountain_summit(), 300);
+    assert!(world.gear.owns(BUNNY));
+    // Hoe in hand, three flowers in a row.
+    world
+        .apply_gear(GearCommand::Wear { item: HOE })
+        .expect("in hand");
+    for plot in 0..3 {
+        walk_to(&mut world, land::garden_plot(plot), 200);
+        world
+            .apply_village(VillageCommand::Plant { plot: plot as u8 })
+            .expect("planted");
+    }
     // And a ride around the planet on the upgraded black scooter.
     world
         .apply_gear(GearCommand::Summon {
@@ -286,8 +310,9 @@ fn golden_village() {
     );
     assert_eq!(
         world.quests.coins,
-        3_000 - 120 - 50 - 200 - 45 - 15 - 120 - 40 - 100 - 100 - 25
+        3_000 - 120 - 200 - 45 - 15 - 50 - 20 - 120 - 40 - 100 - 100 - 25
     );
+    assert_eq!(world.garden.flowers_planted, 3);
     assert_eq!(world.state_hash(), GOLDEN_VILLAGE_HASH);
 }
 

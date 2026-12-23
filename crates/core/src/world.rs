@@ -10,12 +10,15 @@
 //! a little each tick and speeds up or slows down toward that speed.
 //!
 //! The village's houses are walls she walks around; inside one, she stays
-//! put until she leaves (see `village.rs`). A pet, when out, follows her.
+//! put until she leaves (see `village.rs`). She can only go where the land
+//! is open (see `land.rs`), and finishing quests opens more of it. A pet,
+//! when out, follows her.
 
 use crate::constants::*;
 use crate::fixed::{normalize_wide, Vec3};
 use crate::gear::{self, Gear, GearCommand, GearError, GearOutcome, ItemKind, Pet, Vehicle};
 use crate::input::Input;
+use crate::land::{self, Garden, Track};
 use crate::math::isqrt_u64;
 use crate::prng::Prng;
 use crate::quest::QuestLog;
@@ -54,6 +57,10 @@ pub struct TickEvents {
     pub landed: bool,
     pub mounted: bool,
     pub dismounted: bool,
+    /// She found the bunny on the mountain: it is hers now.
+    pub found_bunny: bool,
+    /// She finished a lap of the dirt track, in this many ticks.
+    pub lap_ticks: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,20 +82,19 @@ pub struct World {
     pub inside: Option<HouseId>,
     /// Her house's furniture.
     pub home: Home,
+    /// The flowers in the garden.
+    pub garden: Garden,
+    /// Her laps of the dirt track.
+    pub track: Track,
 }
 
 impl World {
     pub fn new(seed: u64) -> World {
-        let mut prng = Prng::new(seed);
-        let position = village::push_out_of_houses(random_direction(&mut prng));
-        // Any direction along the surface will do; pick one not parallel
-        // to the position so the projection is well defined.
-        let hint = if position.y.abs() < ONE / 2 {
-            Vec3::UP
-        } else {
-            Vec3::RIGHT
-        };
-        let forward = hint.tangent_to(position);
+        // She starts on the plaza, looking at her house, so the first thing
+        // she sees is home. The seed is for whatever needs chance later.
+        let prng = Prng::new(seed);
+        let position = land::surface_point(SPAWN_DISTANCE_MU, 0);
+        let forward = gear::toward(position, HouseId::Home.center());
         let world = World {
             tick: 0,
             prng,
@@ -111,9 +117,21 @@ impl World {
             distance_ridden_mu: 0,
             inside: None,
             home: Home::new(),
+            garden: Garden::new(),
+            track: Track::default(),
         };
         world.assert_invariants();
         world
+    }
+
+    /// How many of the land's areas are open (1 ..= `SECTIONS_COUNT`).
+    pub fn sections_unlocked(&self) -> u8 {
+        land::sections_unlocked(self.quests.stars_earned)
+    }
+
+    /// Moves a point back into the open land and out of the houses.
+    fn confine(&self, position: Vec3) -> Vec3 {
+        land::confine(position, self.sections_unlocked())
     }
 
     pub fn tick(&mut self, input: Input) -> TickEvents {
@@ -138,7 +156,11 @@ impl World {
                 self.player_walk(input);
             }
             self.player_jump_and_fall(input, &mut events);
+            self.find_bunny(&mut events);
         }
+        events.lap_ticks = self
+            .track
+            .update(self.player.position, self.player.riding, self.tick);
         self.pet_follow();
         self.pet_get_hungry();
         self.tick += 1;
@@ -199,15 +221,19 @@ impl World {
             return;
         };
         let axis_max = i64::from(INPUT_AXIS_MAX);
+        let unlocked = self.sections_unlocked();
         let player = &mut self.player;
         let forward = player.forward;
         let step = i64::from(PLAYER_STEP_ANGLE) * tilt / axis_max;
         let one = i64::from(ONE);
-        let position = village::push_out_of_houses(normalize_wide(
-            i64::from(player.position.x) + i64::from(walk.x) * step / one,
-            i64::from(player.position.y) + i64::from(walk.y) * step / one,
-            i64::from(player.position.z) + i64::from(walk.z) * step / one,
-        ));
+        let position = land::confine(
+            normalize_wide(
+                i64::from(player.position.x) + i64::from(walk.x) * step / one,
+                i64::from(player.position.y) + i64::from(walk.y) * step / one,
+                i64::from(player.position.z) + i64::from(walk.z) * step / one,
+            ),
+            unlocked,
+        );
 
         // The camera swings lazily toward the walking direction. Re-projecting
         // onto the new surface also carries `forward` along as we move.
@@ -234,6 +260,7 @@ impl World {
         let vehicle = self.gear.vehicle.expect("riding needs a vehicle");
         let stats = self.gear.stats(vehicle.item);
         let wanted = self.stick_direction(input);
+        let unlocked = self.sections_unlocked();
         let speed_target = wanted.map_or(0, |(_, tilt)| {
             (i64::from(stats.speed_max_mu_per_tick) * tilt / i64::from(INPUT_AXIS_MAX)) as i32
         });
@@ -255,11 +282,10 @@ impl World {
         let speed = player.ride_speed_mu_per_tick;
         assert!((0..=stats.speed_max_mu_per_tick).contains(&speed));
         if speed > 0 {
-            let position = village::push_out_of_houses(gear::step_along(
-                player.position,
-                player.facing,
-                speed,
-            ));
+            let position = land::confine(
+                gear::step_along(player.position, player.facing, speed),
+                unlocked,
+            );
             // The camera swings toward the heading, faster at speed, up to
             // twice as fast as when walking.
             let weight = i64::from(CAMERA_FOLLOW_WEIGHT) * i64::from(PLAYER_SPEED_MU_PER_TICK);
@@ -292,6 +318,7 @@ impl World {
         let Some(vehicle) = self.gear.vehicle else {
             return;
         };
+        let unlocked = self.sections_unlocked();
         let player = &mut self.player;
         if !player.grounded {
             return;
@@ -299,11 +326,10 @@ impl World {
         if player.riding {
             // She steps off to the left and the vehicle stays parked.
             let left = player.position.cross(player.facing).normalize();
-            let position = village::push_out_of_houses(gear::step_along(
-                player.position,
-                left,
-                DISMOUNT_STEP_MU,
-            ));
+            let position = land::confine(
+                gear::step_along(player.position, left, DISMOUNT_STEP_MU),
+                unlocked,
+            );
             player.forward = player.forward.tangent_to(position);
             player.facing = player.facing.tangent_to(position);
             player.position = position;
@@ -355,10 +381,10 @@ impl World {
             None => self.player.position,
         };
         let distance = surface_chord_mu(pet.position, target);
+        let unlocked = self.sections_unlocked();
         if distance > i64::from(PET_TELEPORT_FROM_MU) {
             let behind = negated(self.player.facing).tangent_to(target);
-            pet.position =
-                village::push_out_of_houses(gear::step_along(target, behind, PET_FOLLOW_MU));
+            pet.position = land::confine(gear::step_along(target, behind, PET_FOLLOW_MU), unlocked);
             pet.heading = self.player.facing.tangent_to(pet.position);
         } else if distance > i64::from(PET_FOLLOW_MU) {
             let toward = gear::toward(pet.position, target);
@@ -368,11 +394,25 @@ impl World {
                 PET_WALK_MU_PER_TICK
             };
             let step = i64::from(speed).min(distance - i64::from(PET_FOLLOW_MU)) as i32;
-            pet.position =
-                village::push_out_of_houses(gear::step_along(pet.position, toward, step));
+            pet.position = land::confine(gear::step_along(pet.position, toward, step), unlocked);
             pet.heading = toward.tangent_to(pet.position);
         }
         self.gear.pet = Some(pet);
+    }
+
+    /// Walking (or riding) up to the top of the mountain finds the bunny,
+    /// once.
+    fn find_bunny(&mut self, events: &mut TickEvents) {
+        if self.gear.owns(gear::BUNNY) {
+            return;
+        }
+        let distance = surface_chord_mu(self.player.position, land::mountain_summit());
+        if distance <= i64::from(BUNNY_FIND_RANGE_MU) {
+            self.gear.give(gear::BUNNY);
+            let index = gear::BUNNY.pet_index().expect("a pet");
+            self.gear.pet_happiness[index] = PET_HAPPINESS_START;
+            events.found_bunny = true;
+        }
     }
 
     /// The pet that is out slowly gets hungry for attention.
@@ -439,7 +479,7 @@ impl World {
                     return Err(GearError::Riding);
                 }
                 let player = &self.player;
-                let position = village::push_out_of_houses(gear::step_along(
+                let position = self.confine(gear::step_along(
                     player.position,
                     player.facing,
                     VEHICLE_SUMMON_DISTANCE_MU,
@@ -470,11 +510,8 @@ impl World {
                 }
                 let player = &self.player;
                 let behind = negated(player.facing);
-                let position = village::push_out_of_houses(gear::step_along(
-                    player.position,
-                    behind,
-                    PET_FOLLOW_MU,
-                ));
+                let position =
+                    self.confine(gear::step_along(player.position, behind, PET_FOLLOW_MU));
                 self.gear.pet = Some(Pet {
                     item: id,
                     position,
@@ -560,7 +597,7 @@ impl World {
             VillageCommand::Buy { item: id } => {
                 let house = self.inside.ok_or(VillageError::Outside)?;
                 let item = id.item().ok_or(VillageError::UnknownItem)?;
-                if !house.sells(item.kind) {
+                if !house.sells(item) {
                     return Err(VillageError::WrongHouse);
                 }
                 if self.gear.owns(id) {
@@ -645,6 +682,26 @@ impl World {
                 placed.rotation = (placed.rotation + 1) % 4;
                 VillageOutcome::Rotated
             }
+            VillageCommand::Plant { plot } => {
+                let plot = self.garden_plot(plot)?;
+                if self.garden.plots[plot].is_some() {
+                    return Err(VillageError::PlotTaken);
+                }
+                let flower = (self.garden.flowers_planted % u32::from(FLOWER_KINDS)) as u8;
+                self.garden.plots[plot] = Some(land::Planted {
+                    flower,
+                    planted_tick: self.tick,
+                });
+                self.garden.flowers_planted = self.garden.flowers_planted.saturating_add(1);
+                VillageOutcome::Planted { flower }
+            }
+            VillageCommand::Dig { plot } => {
+                let plot = self.garden_plot(plot)?;
+                self.garden.plots[plot]
+                    .take()
+                    .ok_or(VillageError::EmptySlot)?;
+                VillageOutcome::Dug
+            }
         };
         let spent = match outcome {
             VillageOutcome::Bought { price_coins }
@@ -677,6 +734,41 @@ impl World {
             return Err(VillageError::NotOwned);
         }
         Ok(index)
+    }
+
+    /// The plot she can garden in: she stands on it, on foot, outside,
+    /// with the hoe in hand.
+    fn garden_plot(&self, plot: u8) -> Result<usize, VillageError> {
+        if self.inside.is_some() {
+            return Err(VillageError::AlreadyInside);
+        }
+        let plot = usize::from(plot);
+        if plot >= GARDEN_PLOTS {
+            return Err(VillageError::UnknownSlot);
+        }
+        if self.player.riding {
+            return Err(VillageError::Riding);
+        }
+        if !self.player.grounded {
+            return Err(VillageError::InTheAir);
+        }
+        if land::plot_near(self.player.position) != Some(plot) {
+            return Err(VillageError::TooFar);
+        }
+        if self.gear.accessory != Some(gear::HOE) {
+            return Err(VillageError::NoHoe);
+        }
+        Ok(plot)
+    }
+
+    /// The garden plot she stands on, if she could garden there now
+    /// (hoe or not).
+    pub fn plot_in_reach(&self) -> Option<usize> {
+        let player = &self.player;
+        if self.inside.is_some() || player.riding || !player.grounded {
+            return None;
+        }
+        land::plot_near(player.position)
     }
 
     /// A spot in her house, if she is home.
@@ -742,8 +834,58 @@ impl World {
         if self.inside.is_some() && (player.riding || !player.grounded) {
             return Err("inside a house on a vehicle or in the air");
         }
+        let unlocked = self.sections_unlocked();
+        if !land::is_open(player.position, unlocked) {
+            return Err("she is in an area that is not open");
+        }
+        if self
+            .gear
+            .vehicle
+            .is_some_and(|vehicle| !land::is_open(vehicle.position, unlocked))
+        {
+            return Err("the vehicle is in an area that is not open");
+        }
+        if self
+            .gear
+            .pet
+            .is_some_and(|pet| !land::is_open(pet.position, unlocked))
+        {
+            return Err("the pet is in an area that is not open");
+        }
         self.home.check(&self.gear)?;
+        self.garden.check(self.tick)?;
+        self.track.check(self.tick, player.riding)?;
         self.quests.check()
+    }
+
+    /// For saves from before the land was cut into areas: puts her, her
+    /// vehicle and her pet back into the open land and out of the houses
+    /// (some moved), and out of a house that is now in a closed area.
+    pub fn settle_into_land(&mut self) {
+        let unlocked = self.sections_unlocked();
+        if self.inside.is_some_and(|house| house.section() > unlocked) {
+            self.inside = None;
+        }
+        let player = &mut self.player;
+        let position = land::confine(player.position, unlocked);
+        player.forward = player.forward.tangent_to(position);
+        player.facing = player.facing.tangent_to(position);
+        player.position = position;
+        player.position_prev = position;
+        player.forward_prev = player.forward;
+        if let Some(vehicle) = self.gear.vehicle.as_mut() {
+            if player.riding {
+                vehicle.position = player.position;
+                vehicle.heading = player.facing;
+            } else {
+                vehicle.position = land::confine(vehicle.position, unlocked);
+                vehicle.heading = vehicle.heading.tangent_to(vehicle.position);
+            }
+        }
+        if let Some(pet) = self.gear.pet.as_mut() {
+            pet.position = land::confine(pet.position, unlocked);
+            pet.heading = pet.heading.tangent_to(pet.position);
+        }
     }
 
     pub fn assert_invariants(&self) {
@@ -767,23 +909,6 @@ fn negated(v: Vec3) -> Vec3 {
     }
 }
 
-/// A uniformly random direction: rejection-sample the unit ball, then
-/// normalize. Bounded: falls back to straight up if every attempt misses.
-fn random_direction(prng: &mut Prng) -> Vec3 {
-    let one = i64::from(ONE);
-    for _ in 0..SPAWN_ATTEMPTS_MAX {
-        let x = i64::from(prng.range_inclusive(-ONE, ONE));
-        let y = i64::from(prng.range_inclusive(-ONE, ONE));
-        let z = i64::from(prng.range_inclusive(-ONE, ONE));
-        let length_squared = x * x + y * y + z * z;
-        // Inside the ball (uniform), and not so short that rounding matters.
-        if length_squared <= one * one && length_squared >= one * one / 16 {
-            return normalize_wide(x, y, z);
-        }
-    }
-    Vec3::UP
-}
-
 /// Straight-line distance between two surface points, in milliunits.
 /// Close to the walking distance for nearby points.
 pub fn surface_chord_mu(a: Vec3, b: Vec3) -> i64 {
@@ -800,6 +925,24 @@ mod tests {
     use super::*;
     use crate::gear::ItemId;
 
+    /// Every area open, standing on the equator half way between two
+    /// houses' directions and looking north: walking straight ahead goes
+    /// over both poles without touching a house.
+    fn open_world(seed: u64) -> World {
+        let mut world = World::new(seed);
+        world.quests.stars_earned = 4 * STARS_PER_SECTION;
+        let position = land::surface_point(59_690, 3 * land::PI / 4);
+        let forward = Vec3::UP.tangent_to(position);
+        let player = &mut world.player;
+        player.position = position;
+        player.position_prev = position;
+        player.forward = forward;
+        player.forward_prev = forward;
+        player.facing = forward;
+        world.assert_invariants();
+        world
+    }
+
     const FORWARD: Input = Input {
         move_x: 0,
         move_z: -100,
@@ -808,7 +951,7 @@ mod tests {
 
     #[test]
     fn a_lap_takes_about_a_minute() {
-        let mut world = World::new(1);
+        let mut world = open_world(1);
         let start = world.player.position;
         let mut lap_ticks = None;
         for tick in 1..=TICKS_PER_SECOND * 120 {
@@ -825,7 +968,7 @@ mod tests {
 
     #[test]
     fn walking_forward_keeps_the_heading() {
-        let mut world = World::new(2);
+        let mut world = open_world(2);
         for _ in 0..600 {
             let forward_before = world.player.forward;
             world.tick(FORWARD);
@@ -838,7 +981,7 @@ mod tests {
 
     #[test]
     fn turning_the_camera_does_not_turn_her() {
-        let mut world = World::new(6);
+        let mut world = open_world(6);
         world.tick(Input {
             move_x: 100,
             ..Input::IDLE
@@ -873,7 +1016,7 @@ mod tests {
 
     #[test]
     fn a_turn_to_the_right_then_up_walks_right() {
-        let mut world = World::new(7);
+        let mut world = open_world(7);
         let right_before = world.player.forward.cross(world.player.position);
         for _ in 0..16 {
             world.tick(Input {
@@ -889,7 +1032,7 @@ mod tests {
 
     #[test]
     fn holding_sideways_walks_in_a_circle() {
-        let mut world = World::new(3);
+        let mut world = open_world(3);
         let start = world.player.position;
         let sideways = Input {
             move_x: 100,
@@ -911,8 +1054,8 @@ mod tests {
 
     #[test]
     fn diagonal_is_not_faster() {
-        let mut straight = World::new(4);
-        let mut diagonal = World::new(4);
+        let mut straight = open_world(4);
+        let mut diagonal = open_world(4);
         let start = straight.player.position;
         straight.tick(Input {
             move_x: 100,
@@ -932,7 +1075,7 @@ mod tests {
 
     #[test]
     fn jump_lands_after_exact_airtime() {
-        let mut world = World::new(5);
+        let mut world = open_world(5);
         assert!(
             world
                 .tick(Input {
@@ -964,7 +1107,7 @@ mod tests {
 
     /// A new world where she already owns every item.
     fn rich(seed: u64) -> World {
-        let mut world = World::new(seed);
+        let mut world = open_world(seed);
         world.gear.owned = crate::gear::OWNED_ALL;
         world
     }
@@ -1242,10 +1385,11 @@ mod tests {
     #[test]
     fn houses_are_walls() {
         for house in village::HOUSE_IDS {
-            let mut world = World::new(21);
+            let mut world = open_world(21);
             walk_to(&mut world, Vec3::UP, 1_000);
-            // Straight at the middle of the house, for 20 seconds.
-            for _ in 0..TICKS_PER_SECOND * 20 {
+            // Straight at the middle of the house, for 30 seconds: long
+            // enough to reach the garage, 84 m out.
+            for _ in 0..TICKS_PER_SECOND * 30 {
                 world.tick(stick_toward(&world, house.center()));
                 let distance = surface_chord_mu(world.player.position, house.center());
                 assert!(distance >= i64::from(HOUSE_RADIUS_MU) - 10, "{distance}");
@@ -1257,7 +1401,7 @@ mod tests {
 
     #[test]
     fn doors_let_her_in_on_foot_only_and_inside_she_stays_put() {
-        let mut world = World::new(22);
+        let mut world = open_world(22);
         let enter = VillageCommand::Enter {
             house: HouseId::Boutique,
         };
@@ -1299,7 +1443,7 @@ mod tests {
 
     #[test]
     fn shops_sell_only_their_own_things_for_coins() {
-        let mut world = World::new(23);
+        let mut world = open_world(23);
         let buy = |key| VillageCommand::Buy { item: id(key) };
         assert_eq!(
             world.apply_village(buy("tutu_bailarina")),
@@ -1334,22 +1478,24 @@ mod tests {
                 },
                 VillageError::WrongHouse,
             ),
+            (buy("bolsa_coracao"), VillageError::WrongHouse),
             (buy("jaqueta_rock"), VillageError::NotEnoughCoins),
         ];
         for (command, error) in refused {
             assert_eq!(world.apply_village(command), Err(error), "{command:?}");
             assert_eq!(world, before, "a refused command changed the world");
         }
+        world.quests.coins = 70;
         assert_eq!(
-            world.apply_village(buy("bolsa_coracao")),
-            Ok(VillageOutcome::Bought { price_coins: 30 })
+            world.apply_village(buy("vestido_morango")),
+            Ok(VillageOutcome::Bought { price_coins: 60 })
         );
         assert_eq!(world.quests.coins, 10);
     }
 
     #[test]
     fn the_garage_paints_and_upgrades() {
-        let mut world = World::new(24);
+        let mut world = open_world(24);
         world.quests.coins = 2_000;
         go_into(&mut world, HouseId::Garage);
         let bike = id("bicicleta");
@@ -1399,7 +1545,7 @@ mod tests {
 
     #[test]
     fn she_decorates_her_house() {
-        let mut world = World::new(25);
+        let mut world = open_world(25);
         world.quests.coins = 500;
         go_into(&mut world, HouseId::Home);
         let bed = id("cama_nuvem");
@@ -1448,7 +1594,7 @@ mod tests {
 
     #[test]
     fn a_pet_follows_her_and_likes_treats() {
-        let mut world = World::new(26);
+        let mut world = open_world(26);
         world.quests.coins = 500;
         go_into(&mut world, HouseId::PetShop);
         let cat = id("gatinho");
@@ -1529,5 +1675,202 @@ mod tests {
         for seed in 0..1_000 {
             World::new(seed).assert_invariants();
         }
+    }
+
+    /// The stick that walks (or steers) her along `direction`, a unit
+    /// vector along the surface where she stands.
+    fn stick_along(world: &World, direction: Vec3) -> Input {
+        let player = &world.player;
+        let right = player.forward.cross(player.position).normalize();
+        let one = i64::from(ONE);
+        let axis = |v: i64| (v * 100 / one).clamp(-100, 100) as i8;
+        Input {
+            move_x: axis(direction.dot(right) / one),
+            move_z: axis(-direction.dot(player.forward) / one),
+            ..Input::IDLE
+        }
+    }
+
+    /// Puts her (on foot) at `position`, looking north.
+    fn teleport(world: &mut World, position: Vec3) {
+        let forward = Vec3::UP.tangent_to(position);
+        let player = &mut world.player;
+        player.position = position;
+        player.position_prev = position;
+        player.forward = forward;
+        player.forward_prev = forward;
+        player.facing = forward;
+        world.assert_invariants();
+    }
+
+    fn finish_quest(world: &mut World, stars: u8) {
+        use crate::quest::{QuestCommand, QuestOutcome, QuestTitle, Stars};
+        let add = QuestCommand::Add {
+            title: QuestTitle::new("lavar a louça").expect("valid"),
+            stars: Stars::new(stars).expect("valid"),
+        };
+        let Ok(QuestOutcome::Added { id }) = world.quests.apply(add) else {
+            panic!("not added");
+        };
+        world
+            .quests
+            .apply(QuestCommand::Complete { id })
+            .expect("completed");
+    }
+
+    #[test]
+    fn a_new_game_starts_on_the_plaza_looking_at_her_house() {
+        let world = World::new(30);
+        assert_eq!(world.sections_unlocked(), 1);
+        let ahead = gear::step_along(world.player.position, world.player.facing, 3_000);
+        let before = surface_chord_mu(world.player.position, HouseId::Home.center());
+        assert!(surface_chord_mu(ahead, HouseId::Home.center()) < before - 2_500);
+    }
+
+    #[test]
+    fn closed_areas_stop_her_and_finished_quests_open_them() {
+        let mut world = World::new(31);
+        let far_south = land::surface_point(100_000, land::quarter_turns(1) / 2);
+        for _ in 0..TICKS_PER_SECOND * 20 {
+            world.tick(stick_toward(&world, far_south));
+        }
+        assert_eq!(land::section_of(world.player.position), 1);
+        assert!(land::at_border(world.player.position, 1));
+        // Four medium quests are not enough; a fifth opens area 2.
+        for _ in 0..4 {
+            finish_quest(&mut world, 2);
+        }
+        assert_eq!(world.sections_unlocked(), 1);
+        finish_quest(&mut world, 2);
+        assert_eq!(world.sections_unlocked(), 2);
+        for _ in 0..TICKS_PER_SECOND * 20 {
+            world.tick(stick_toward(&world, far_south));
+        }
+        assert_eq!(land::section_of(world.player.position), 2);
+        assert!(land::at_border(world.player.position, 2));
+    }
+
+    #[test]
+    fn the_bunny_waits_on_the_mountain_and_is_not_for_sale() {
+        let mut world = open_world(32);
+        world.quests.coins = 1_000;
+        go_into(&mut world, HouseId::PetShop);
+        assert_eq!(
+            world.apply_village(VillageCommand::Buy {
+                item: crate::gear::BUNNY
+            }),
+            Err(VillageError::WrongHouse)
+        );
+        world.apply_village(VillageCommand::Leave).expect("left");
+        let summit = land::mountain_summit();
+        let mut found = 0;
+        for _ in 0..TICKS_PER_SECOND * 60 {
+            if surface_chord_mu(world.player.position, summit) < 200 {
+                break;
+            }
+            found += u32::from(world.tick(stick_toward(&world, summit)).found_bunny);
+        }
+        assert_eq!(found, 1);
+        assert!(world.gear.owns(crate::gear::BUNNY));
+        assert_eq!(
+            world.gear.happiness(crate::gear::BUNNY),
+            PET_HAPPINESS_START
+        );
+        // It is a pet like the others: it comes when called.
+        assert_eq!(
+            world.apply_gear(GearCommand::CallPet {
+                item: crate::gear::BUNNY
+            }),
+            Ok(GearOutcome::PetCalled)
+        );
+    }
+
+    #[test]
+    fn she_plants_flowers_with_the_hoe() {
+        let mut world = open_world(33);
+        world.quests.coins = 100;
+        go_into(&mut world, HouseId::Accessories);
+        let hoe = crate::gear::HOE;
+        assert_eq!(
+            world.apply_village(VillageCommand::Buy { item: hoe }),
+            Ok(VillageOutcome::Bought { price_coins: 20 })
+        );
+        world.apply_village(VillageCommand::Leave).expect("left");
+        let plot = land::garden_plot(0);
+        walk_to(&mut world, plot, 200);
+        assert_eq!(world.plot_in_reach(), Some(0));
+        let plant = |plot| VillageCommand::Plant { plot };
+        assert_eq!(world.apply_village(plant(0)), Err(VillageError::NoHoe));
+        world
+            .apply_gear(GearCommand::Wear { item: hoe })
+            .expect("in hand");
+        assert_eq!(world.apply_village(plant(1)), Err(VillageError::TooFar));
+        assert_eq!(
+            world.apply_village(plant(9)),
+            Err(VillageError::UnknownSlot)
+        );
+        assert_eq!(
+            world.apply_village(plant(0)),
+            Ok(VillageOutcome::Planted { flower: 0 })
+        );
+        assert_eq!(world.apply_village(plant(0)), Err(VillageError::PlotTaken));
+        let planted = world.garden.plots[0].expect("planted");
+        for _ in 0..2 * FLOWER_STAGE_TICKS {
+            world.tick(Input::IDLE);
+        }
+        assert_eq!(planted.stage(world.tick), 2, "in bloom");
+        let dig = VillageCommand::Dig { plot: 0 };
+        assert_eq!(world.apply_village(dig), Ok(VillageOutcome::Dug));
+        assert_eq!(world.apply_village(dig), Err(VillageError::EmptySlot));
+        // The next flower is the next color.
+        assert_eq!(
+            world.apply_village(plant(0)),
+            Ok(VillageOutcome::Planted { flower: 1 })
+        );
+        assert_eq!(world.garden.flowers_planted, 2);
+    }
+
+    #[test]
+    fn the_dirt_track_times_her_laps() {
+        let mut world = rich(34);
+        let center = land::track_center();
+        let middle = (TRACK_RADIUS_INNER_MU + TRACK_RADIUS_OUTER_MU) / 2;
+        teleport(&mut world, land::offset(center, middle, 0));
+        world
+            .apply_gear(GearCommand::Summon {
+                item: id("bicicleta"),
+            })
+            .expect("summoned");
+        assert!(world.tick(MOUNT).mounted);
+        let mut laps = Vec::new();
+        for _ in 0..TICKS_PER_SECOND * 60 {
+            // Around the ring, leaning back toward its middle line.
+            let p = world.player.position;
+            let around = center.cross(p).normalize().tangent_to(p);
+            let inward = gear::toward(p, center);
+            let off = surface_chord_mu(p, center) - i64::from(middle);
+            let lean = (off * i64::from(ONE) / 1_500).clamp(-i64::from(ONE), i64::from(ONE));
+            let one = i64::from(ONE);
+            let direction = normalize_wide(
+                i64::from(around.x) + i64::from(inward.x) * lean / one,
+                i64::from(around.y) + i64::from(inward.y) * lean / one,
+                i64::from(around.z) + i64::from(inward.z) * lean / one,
+            )
+            .tangent_to(p);
+            if let Some(ticks) = world.tick(stick_along(&world, direction)).lap_ticks {
+                laps.push(ticks);
+            }
+        }
+        assert!(laps.len() >= 3, "laps {laps:?}");
+        assert_eq!(world.track.laps as usize, laps.len());
+        assert_eq!(
+            world.track.best_lap_ticks,
+            *laps.iter().min().expect("laps")
+        );
+        // About 40 m around at up to 9 m/s: a few seconds a lap.
+        assert!(laps.iter().all(|&t| t > TICKS_PER_SECOND * 3), "{laps:?}");
+        // Getting off ends the lap.
+        world.tick(MOUNT);
+        assert_eq!(world.track.lap, None);
     }
 }

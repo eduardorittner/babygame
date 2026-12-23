@@ -34,6 +34,9 @@ pub struct Frame {
     pub landed: bool,
     pub mounted: bool,
     pub dismounted: bool,
+    pub found_bunny: bool,
+    /// The time of a lap of the dirt track finished during this frame.
+    pub lap_ticks: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -125,6 +128,8 @@ impl Driver {
             frame.landed |= events.landed;
             frame.mounted |= events.mounted;
             frame.dismounted |= events.dismounted;
+            frame.found_bunny |= events.found_bunny;
+            frame.lap_ticks = events.lap_ticks.or(frame.lap_ticks);
         }
         if self.accumulator_us >= TICK_DURATION_US {
             self.stats.ticks_dropped += self.accumulator_us / TICK_DURATION_US;

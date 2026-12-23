@@ -1,4 +1,4 @@
-//! The village's models (original designs): the four houses, the room the
+//! The village's models (original designs): the five houses, the room the
 //! game shows inside them, furniture, pets and pet accessories.
 //!
 //! Each model's name is its key: the house keys of
@@ -40,6 +40,7 @@ pub fn models() -> Vec<(&'static str, Vec<Part>)> {
         ("boutique", house(WHITE, LILAC, HOT_PINK, Sign::Bow)),
         ("garagem", house(MINT, STONE, LEMON, Sign::Wheel)),
         ("pet_shop", house(LEMON, WOOD, PINK, Sign::Paw)),
+        ("acessorios", house(CREAM, LILAC, HOT_PINK, Sign::Ring)),
         ("sala", sala()),
         ("cama_nuvem", cama_nuvem()),
         ("sofa_coracao", sofa_coracao()),
@@ -100,6 +101,8 @@ enum Sign {
     Bow,
     Wheel,
     Paw,
+    /// A ring with a gem: the accessory shop.
+    Ring,
 }
 
 /// A house about 4.4 m wide (the game's walls are a 3 m circle): rounded
@@ -119,6 +122,10 @@ fn house(wall: Color, roof: Color, trim: Color, sign: Sign) -> Vec<Part> {
             ],
         ),
         Sign::Wheel => union(vec![ring_z(at, 0.34, 0.1), ellipsoid(at, [0.1, 0.1, 0.1])]),
+        Sign::Ring => union(vec![
+            ring_z(add(at, [0.0, -0.12, 0.0]), 0.28, 0.08),
+            ellipsoid(add(at, [0.0, 0.26, 0.0]), [0.16, 0.14, 0.12]),
+        ]),
         Sign::Paw => union(vec![
             ellipsoid(add(at, [0.0, -0.1, 0.0]), [0.24, 0.2, 0.12]),
             ellipsoid(add(at, [-0.27, 0.2, 0.0]), [0.1, 0.12, 0.12]),

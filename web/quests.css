@@ -354,6 +354,12 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* How much of the land is open, under the bunny total. */
+.q-area {
+  margin-top: -8px;
+  transform: rotate(-1deg);
+}
+
 .q-empty {
   margin: 18px 6px;
   padding: 22px 18px 18px;

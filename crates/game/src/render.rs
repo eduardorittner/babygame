@@ -2,13 +2,16 @@
 //! floats and wall-clock animation are fine.
 
 use babygame_core::constants::*;
-use babygame_core::gear::{ItemId, ITEMS};
+use babygame_core::gear::{ItemId, BUNNY, ITEMS};
+use babygame_core::land;
+use babygame_core::village::HOUSE_IDS;
 use babygame_core::{BootOutcome, Driver, Frame, HouseId, ItemKind, World};
 use macroquad::models::Vertex;
 use macroquad::prelude::*;
 
 use crate::model::{Model, Part};
 use crate::platform::DeviceInput;
+use crate::scenery::{self, Scenery};
 
 /// The camera aims a little ahead of her, so more of where she is going
 /// shows. Its distance and angle come from `View`.
@@ -83,12 +86,8 @@ const PAINT_COLORS: [Option<[f32; 3]>; PAINTS_COUNT] = [
 /// color to take the paint.
 const PAINT_TOLERANCE: f32 = 0.04;
 
-const HOUSES: [HouseId; HOUSES_COUNT] = [
-    HouseId::Home,
-    HouseId::Boutique,
-    HouseId::Garage,
-    HouseId::PetShop,
-];
+/// How long a message (a new area, the bunny, a lap) stays on screen.
+const BANNER_SECONDS: f64 = 4.0;
 
 /// Inside a house: the room is drawn on its own, away from the planet,
 /// seen from a fixed camera in front of its open side.
@@ -119,7 +118,10 @@ const THUMBNAIL_VIEW: Vec3 = Vec3::new(0.5, 0.45, 1.0);
 
 /// Built once at startup.
 pub struct Scene {
-    planet: Vec<Mesh>,
+    /// The planet with the closed land faded, for each number of open
+    /// areas (index 0: one open).
+    planet: Vec<Vec<Mesh>>,
+    scenery: Scenery,
     character: Model,
     items: Model,
     village: Model,
@@ -156,6 +158,10 @@ fn outline_material() -> Material {
 #[derive(Default)]
 pub struct Animation {
     swing: f32,
+    /// Open areas as of the last frame, to notice one opening.
+    sections: Option<u8>,
+    /// A message and until when (`get_time`) it shows.
+    banner: Option<(String, f64)>,
 }
 
 fn shade(base: [f32; 3], normal: Vec3, light_direction: Vec3, ambient: f32) -> Color {
@@ -173,13 +179,18 @@ fn direction(v: babygame_core::Vec3) -> Vec3 {
 
 impl Scene {
     pub fn new() -> Scene {
-        let mut planet = Vec::new();
-        let mut ring = 0;
-        while ring < PLANET_RINGS {
-            let rings = PLANET_RINGS_PER_CHUNK.min(PLANET_RINGS - ring);
-            planet.push(planet_chunk(ring, rings));
-            ring += rings;
-        }
+        let planet = (1..=SECTIONS_COUNT as u8)
+            .map(|unlocked| {
+                let mut chunks = Vec::new();
+                let mut ring = 0;
+                while ring < PLANET_RINGS {
+                    let rings = PLANET_RINGS_PER_CHUNK.min(PLANET_RINGS - ring);
+                    chunks.push(planet_chunk(ring, rings, unlocked));
+                    ring += rings;
+                }
+                chunks
+            })
+            .collect();
         let items = Model::items();
         let wheel_radii = items.parts.iter().map(wheel_radius).collect();
         let mut vehicle_colors = [[0.0; 3]; VEHICLES_COUNT];
@@ -190,6 +201,7 @@ impl Scene {
         }
         Scene {
             planet,
+            scenery: Scenery::new(SUN.normalize(), PLANET_AMBIENT),
             character: Model::character(),
             items,
             village: Model::village(),
@@ -264,7 +276,7 @@ fn wheel_radius(part: &Part) -> Option<f32> {
 
 /// Rings `first..first + count` of a UV sphere, colored with soft patches
 /// so movement is visible, and lit once here (the planet never moves).
-fn planet_chunk(first: usize, count: usize) -> Mesh {
+fn planet_chunk(first: usize, count: usize, unlocked: u8) -> Mesh {
     let radius = units(PLANET_RADIUS_MU);
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
@@ -288,6 +300,7 @@ fn planet_chunk(first: usize, count: usize) -> Mesh {
                 (1.0 + waves).max(0.0) * 0.35
             };
             let base = [0, 1, 2].map(|i| GRASS_DARK[i] + (GRASS_LIGHT[i] - GRASS_DARK[i]) * patch);
+            let base = scenery::fade_if_closed(base, normal, unlocked);
             vertices.push(Vertex::new2(
                 normal * radius,
                 Vec2::ZERO,
@@ -319,7 +332,7 @@ struct Frame3 {
     right: Vec3,
 }
 
-fn player_frame(world: &World, alpha: f32) -> Frame3 {
+fn player_frame(world: &World, alpha: f32, summit: Vec3) -> Frame3 {
     let player = &world.player;
     let up = direction(player.position_prev)
         .lerp(direction(player.position), alpha)
@@ -328,7 +341,7 @@ fn player_frame(world: &World, alpha: f32) -> Frame3 {
     let forward = (forward_raw - up * forward_raw.dot(up)).normalize();
     let altitude = units(player.altitude_prev_mu)
         + (units(player.altitude_mu) - units(player.altitude_prev_mu)) * alpha;
-    let feet = up * (units(PLANET_RADIUS_MU) + altitude);
+    let feet = up * (units(PLANET_RADIUS_MU) + scenery::ground(up, summit) + altitude);
     Frame3 {
         feet,
         up,
@@ -345,16 +358,18 @@ pub fn draw(
     input: &DeviceInput,
 ) {
     let world = driver.world();
+    note_news(animation, world, frame);
     if let Some(house) = world.inside {
         draw_room(scene, world, house);
         set_default_camera();
-        draw_hud(driver, input);
+        draw_hud(driver, input, animation);
         return;
     }
     // Interpolate between the last two ticks so motion is smooth at any
     // refresh rate (60 Hz, 120 Hz ProMotion), not just at the tick rate.
     let alpha = frame.alpha_permille as f32 / 1000.0;
-    let view = player_frame(world, alpha);
+    let summit = scene.scenery.summit;
+    let view = player_frame(world, alpha, summit);
 
     let framing = input.view();
     let height = framing.pitch.sin() * framing.distance;
@@ -367,14 +382,15 @@ pub fn draw(
         up: view.up,
         ..Default::default()
     });
-    for chunk in &scene.planet {
+    for chunk in &scene.planet[usize::from(world.sections_unlocked()) - 1] {
         draw_mesh(chunk);
     }
+    scene.scenery.draw(world);
     let moving = world.player.position != world.player.position_prev;
     let target = if moving { 1.0 } else { 0.0 };
     animation.swing += (target - animation.swing) * (get_frame_time() * 10.0).min(1.0);
     let light = (view.up * 1.0 - view.forward * 0.8 + view.right * 0.5).normalize();
-    for house in HOUSES {
+    for house in HOUSE_IDS {
         let center = direction(house.center());
         let door = direction(house.door());
         let frame = model_frame(center * units(PLANET_RADIUS_MU), center, door - center);
@@ -384,13 +400,14 @@ pub fn draw(
     }
     if let Some(pet) = world.gear.pet {
         let up = direction(pet.position);
-        let frame = model_frame(up * units(PLANET_RADIUS_MU), up, direction(pet.heading));
+        let feet = scenery::on_ground(up, summit, 0.0);
+        let frame = model_frame(feet, up, direction(pet.heading));
         draw_disc(&frame, vec3(0.0, 0.03, 0.0), 0.25);
         draw_pet(scene, world, &frame, light);
     }
     if let (Some(vehicle), false) = (world.gear.vehicle, world.player.riding) {
         let up = direction(vehicle.position);
-        let feet = up * units(PLANET_RADIUS_MU);
+        let feet = scenery::on_ground(up, summit, 0.0);
         let frame = model_frame(feet, up, direction(vehicle.heading));
         draw_disc(
             &frame,
@@ -399,10 +416,67 @@ pub fn draw(
         );
         draw_vehicle(scene, world, vehicle.item, &frame, light);
     }
+    if !world.gear.owns(BUNNY) {
+        draw_bunny_on_top(scene, light);
+    }
+    scenery::draw_arrow_home(
+        world,
+        view.feet - view.up * units(player_altitude(world)),
+        view.up,
+    );
     draw_character(scene, world, &view, light, animation.swing);
 
     set_default_camera();
-    draw_hud(driver, input);
+    draw_hud(driver, input, animation);
+}
+
+fn player_altitude(world: &World) -> i32 {
+    world.player.altitude_mu
+}
+
+/// The bunny waiting on the mountain top, hopping in place, facing the
+/// plaza.
+fn draw_bunny_on_top(scene: &Scene, light: Vec3) {
+    let summit = land::mountain_summit();
+    let up = direction(summit);
+    let north = direction(land::local_axes(summit).0);
+    let hop = ((get_time() as f32) * 4.0).sin().abs() * 0.15;
+    let feet = scenery::on_ground(up, scene.scenery.summit, hop);
+    let frame = model_frame(feet, up, north);
+    draw_disc(&frame, vec3(0.0, 0.03 - hop, 0.0), 0.25);
+    for (_, part) in scene.village.children_of(item_key(BUNNY)) {
+        draw_part(part, &(frame * part.local), light, &scene.outline, None);
+    }
+}
+
+/// Notices what the player should hear about: an area opening, the bunny
+/// found, a lap finished.
+fn note_news(animation: &mut Animation, world: &World, frame: &Frame) {
+    let mut say = |text: String| {
+        animation.banner = Some((text, get_time() + BANNER_SECONDS));
+    };
+    let unlocked = world.sections_unlocked();
+    if animation.sections.is_some_and(|seen| unlocked > seen) {
+        say(format!("Área {unlocked} liberada, baby! Vai explorar!"));
+    }
+    animation.sections = Some(unlocked);
+    if frame.found_bunny {
+        say("Você achou um coelhinho! Agora ele é seu.".to_owned());
+    }
+    if let Some(ticks) = frame.lap_ticks {
+        let record = if ticks == world.track.best_lap_ticks {
+            " Recorde!"
+        } else {
+            ""
+        };
+        say(format!("Volta em {}!{record}", seconds(ticks)));
+    }
+}
+
+/// Ticks as seconds with one decimal, Brazilian style: "8,4 s".
+fn seconds(ticks: u32) -> String {
+    let tenths = u64::from(ticks) * 10 / u64::from(TICKS_PER_SECOND);
+    format!("{},{} s", tenths / 10, tenths % 10)
 }
 
 /// A model's frame on the planet. Local coordinates follow glTF: x to the
@@ -898,7 +972,7 @@ fn draw_disc(model: &Mat4, center: Vec3, radius: f32) {
     });
 }
 
-fn draw_hud(driver: &Driver, input: &DeviceInput) {
+fn draw_hud(driver: &Driver, input: &DeviceInput, animation: &Animation) {
     let world = driver.world();
     // From the shorter side, so portrait phones get the same size as
     // landscape, and the note leaves room for the quest menu's corner.
@@ -938,6 +1012,8 @@ fn draw_hud(driver: &Driver, input: &DeviceInput) {
         }
     }
 
+    draw_messages(world, animation, font_size);
+
     if let Some(stick) = input.joystick() {
         let radius = DeviceInput::joystick_radius();
         let knob = stick.origin + (stick.current - stick.origin).clamp_length_max(radius);
@@ -948,5 +1024,53 @@ fn draw_hud(driver: &Driver, input: &DeviceInput) {
             radius * 0.35,
             Color::new(0.96, 0.45, 0.64, 0.5),
         );
+    }
+}
+
+/// Centered lines near the top: a banner, the lap clock, and why she
+/// can't go on at a closed border.
+fn draw_messages(world: &World, animation: &Animation, font_size: f32) {
+    let mut lines: Vec<String> = Vec::new();
+    if let Some((text, until)) = &animation.banner {
+        if get_time() < *until {
+            lines.push(text.clone());
+        }
+    }
+    let track = &world.track;
+    if let Some(lap) = track.lap.filter(|lap| lap.direction != 0) {
+        let now = (world.tick - lap.start_tick) as u32;
+        let mut clock = format!("volta: {}", seconds(now));
+        if track.best_lap_ticks > 0 {
+            clock.push_str(&format!("   recorde: {}", seconds(track.best_lap_ticks)));
+        }
+        lines.push(clock);
+    }
+    let unlocked = world.sections_unlocked();
+    if world.inside.is_none() && land::at_border(world.player.position, unlocked) {
+        if let Some(missing) = land::stars_to_next_section(world.quests.stars_earned) {
+            let plural = if missing == 1 { "" } else { "s" };
+            lines.push(format!(
+                "Daqui pra frente ainda tá fechadinho! Falta{} {missing} estrelinha{plural} de missões.",
+                if missing == 1 { "" } else { "m" }
+            ));
+        }
+    }
+    let size = font_size * 0.75;
+    let mut y = screen_height() * 0.16;
+    for line in lines {
+        let width = measure_text(&line, None, size as u16, 1.0).width;
+        let scale = ((screen_width() - 24.0) / width).min(1.0);
+        let size = size * scale;
+        let width = width * scale;
+        let x = (screen_width() - width) / 2.0;
+        draw_rectangle(
+            x - 10.0,
+            y - size,
+            width + 20.0,
+            size * 1.4,
+            Color::new(1.0, 1.0, 1.0, 0.8),
+        );
+        draw_text(&line, x, y, size, TEXT);
+        y += size * 1.7;
     }
 }

@@ -160,6 +160,9 @@ pub struct QuestLog {
     pub next_id: u32,
     pub coins: u64,
     pub quests_completed: u32,
+    /// Stars of every quest completed: they open the land's areas
+    /// (`land::sections_unlocked`).
+    pub stars_earned: u32,
 }
 
 impl Default for QuestLog {
@@ -176,6 +179,7 @@ impl QuestLog {
             next_id: 1,
             coins: 0,
             quests_completed: 0,
+            stars_earned: 0,
         }
     }
 
@@ -187,6 +191,7 @@ impl QuestLog {
         next_id: u32,
         coins: u64,
         quests_completed: u32,
+        stars_earned: u32,
     ) -> QuestLog {
         assert!(count <= QUESTS_MAX);
         QuestLog {
@@ -195,6 +200,7 @@ impl QuestLog {
             next_id,
             coins,
             quests_completed,
+            stars_earned,
         }
     }
 
@@ -242,6 +248,9 @@ impl QuestLog {
                 let reward_coins = quest.stars.reward_coins();
                 self.coins = self.coins.saturating_add(reward_coins);
                 self.quests_completed = self.quests_completed.saturating_add(1);
+                self.stars_earned = self
+                    .stars_earned
+                    .saturating_add(u32::from(quest.stars.get()));
                 QuestOutcome::Completed { reward_coins }
             }
             QuestCommand::Delete { id } => {
@@ -366,6 +375,7 @@ mod tests {
         );
         assert_eq!(log.coins, QUEST_REWARD_COINS[2]);
         assert_eq!(log.quests_completed, 1);
+        assert_eq!(log.stars_earned, 3);
         let left: Vec<QuestId> = log.quests().map(|q| q.id).collect();
         assert_eq!(left, [dishes, laundry], "order is kept");
         // A second tap on a stale menu must not pay twice.

@@ -27,6 +27,7 @@ crates/core/   babygame-core: the game. Deterministic, no dependencies, no float
   src/quest.rs     quests, their limits and rewards
   src/gear.rs      items (outfits, accessories, vehicles, furniture, pets) and riding
   src/village.rs   the houses: where they stand, what they sell, decorating
+  src/land.rs      the five areas, the mountain, the garden, the dirt track
   src/save.rs      fixed-size, versioned, checksummed save format
   tests/           golden-hash determinism tests + seeded fault simulation
 crates/game/   babygame: the platform shell. macroquad, touch, localStorage, drawing.
@@ -84,7 +85,9 @@ determinism or the save format.
 - **Units last in names** (`velocity_y_mu_per_tick`, `TICK_DURATION_US`).
   Functions stay short. Comments say *why*.
 - **Save format changes:** bump `SAVE_VERSION`, and decide what happens to old
-  saves. Version 4 saves (before items) still load, with every item in the
+  saves. Version 6 saves (before the land's areas) load with two stars
+  counted for every quest they finished, and she is moved into the open
+  land. Version 4 saves (before items) still load, with every item in the
   bag and nothing on; version 2 saves (before quests) load with no quests;
   version 1 saves are rejected and she starts over.
 
@@ -104,8 +107,8 @@ their origins on the axles (the renderer spins them as she rides), and an
 empty `seat` node where she sits.
 
 The village is in `assets/village.gltf`, designed in `xtask/src/village.rs`:
-the four houses (named by their key: `casa`, `boutique`, `garagem`,
-`pet_shop`), `sala` (the room drawn inside every house), the furniture, the
+the five houses (named by their key: `casa`, `boutique`, `garagem`,
+`pet_shop`, `acessorios`), `sala` (the room drawn inside every house), the furniture, the
 pets and the pet accessories (named by their catalog keys). These are
 simple placeholders for now. Pet accessories are in the pets' coordinates:
 all three pets share the same body, neck and head spots.
@@ -203,10 +206,12 @@ The desktop build has no menu, but it still keeps the quests in its save.
 ## Items and vehicles
 
 Everything she owns is in the core (`crates/core/src/gear.rs`) and in the
-save: 6 outfits (one at a time), 5 accessories (one at a time), 3
+save: 6 outfits (one at a time), 6 accessories (one at a time, the
+garden hoe among them), 3
 vehicles, 8 pieces of furniture, 3 pets and 4 pet accessories. A new game
 starts with nothing: quests pay the bunnies, and the village's shops sell
-everything (saves from before the shops keep the 14 items they had). Only
+everything but the bunny pet, which she finds on the mountain (saves
+from before the shops keep the 14 items they had). Only
 one vehicle is out at a time: summoning one parks it in front of her; she gets on when she is on
 the ground and close to it, and when she gets off it stays parked beside
 her. Each vehicle has its own top speed, acceleration and turning (the
@@ -222,26 +227,56 @@ get on or is riding, and an **Entrar** button at a house's door.
 
 ## The village
 
-Four houses stand around the north pole, 14 m from it
-(`crates/core/src/village.rs`); their walls are solid, and she goes in
-through the door, on foot. Inside, the game shows a room and the house's
-panel (a sheet over the bottom of the screen); **Sair** leaves.
+Five houses (`crates/core/src/village.rs`): her house and the boutique on
+the plaza at the north pole, and one shop in each of the next three areas
+of the land (below). Their walls are solid, and she goes in through the
+door (which faces the north pole), on foot. Inside, the game shows a room
+and the house's panel (a sheet over the bottom of the screen); **Sair**
+leaves.
 
-- **Minha Casinha** (her home): a 3 by 3 grid of spots to decorate with
-  furniture (place, turn, put away), the furniture shop, and the
-  wardrobe. Outfits only change here; accessories change anywhere.
-- **Boutique:** outfits and accessories.
-- **Garagem:** vehicles, 6 paints (40 bunnies each) and two speed
-  upgrades (+15% top speed and a little more acceleration each, 100
-  then 200 bunnies).
-- **Pet Shop:** a kitten, a puppy and a bunny, 4 pet accessories, and
+- **Minha Casinha** (her home, area 1): a 3 by 3 grid of spots to
+  decorate with furniture (place, turn, put away), the furniture shop,
+  and the wardrobe. Outfits only change here; accessories change
+  anywhere.
+- **Boutique** (area 1): outfits.
+- **Pet Shop** (area 2): a kitten and a puppy, 4 pet accessories, and
   treats (5 for 15 bunnies, up to 99). A pet out follows her (it catches
   up at once if left far behind). Its happiness drops by one every 2
   minutes and a treat raises it by 25.
+- **Ateliê de Acessórios** (area 3): accessories, and the garden hoe.
+- **Garagem** (area 4): vehicles, 6 paints (40 bunnies each) and two
+  speed upgrades (+15% top speed and a little more acceleration each,
+  100 then 200 bunnies).
 
-Everything here is a core rule, saved at once and covered by the golden
-hashes and the simulation. Save version 6 added the village; version 5
-saves load with their items and an empty house.
+A tall pink column stands over her house, and a pink arrow at her feet
+points to its door whenever she is more than a few steps away.
+
+## The land
+
+The planet is cut into five areas (`crates/core/src/land.rs`), rings
+around the north pole like bands of latitude, each a fifth of the way to
+the south pole. A new game starts on the plaza, looking at her house,
+with only area 1 open. Every finished quest adds its stars, and every 10
+stars (five medium, two-star quests) open the next area. Closed land is
+drawn faded, behind a pink and white ribbon, and she can't walk or ride
+past it; at the edge the game says how many stars are still missing.
+The quest menu shows it too.
+
+- **Area 1:** her house and the boutique.
+- **Area 2:** the pet shop, and a mountain. At its top waits a bunny:
+  getting there makes it hers, a pet like the others.
+- **Area 3:** the accessory shop, and a garden of six plots. With the hoe
+  in hand, she stands on a plot and plants a flower (pink, lilac, white
+  and yellow in turn); it buds after a minute and blooms after two, and
+  the hoe digs it up (picks it) to plant again.
+- **Area 4:** the garage, and a dirt track. Riding around it times her
+  laps (a lap counts when she goes all the way round one way, on the
+  dirt); the game shows the lap clock and her record.
+- **Area 5:** the south pole, open space for now.
+
+Everything here is a core rule, saved and covered by the golden hashes
+and the simulation. Save version 7 added the land: stars earned, the
+garden and the track.
 
 ## Controls
 
@@ -265,4 +300,6 @@ saves load with their items and an empty house.
   lower right corner to get on, steer with the joystick as when walking, and
   tap **Descer** to get off.
 - **Village:** walk to a house's door (the plaza is at the north pole) and
-  tap **Entrar**.
+  tap **Entrar**. The pink arrow at her feet points home.
+- **Garden:** with the hoe on (Acessórios tab), stand on a plot and tap
+  **Plantar florzinha**; tap again to pick it (or pull it up).

@@ -25,6 +25,8 @@
 //! | 15 | place furniture  | item     | slot  |
 //! | 16 | remove furniture | slot     |       |
 //! | 17 | rotate furniture | slot     |       |
+//! | 18 | plant a flower   | plot     |       |
+//! | 19 | dig up / pick    | plot     |       |
 //!
 //! The state (coins, the door she stands at, the bag) changes as she walks
 //! and plays, so it is built every frame and sent only when it changed.
@@ -37,7 +39,8 @@
 //! on and off a vehicle (see `platform.rs`).
 
 use babygame_core::constants::*;
-use babygame_core::gear::{ItemId, ITEMS, PAINTS};
+use babygame_core::gear::{ItemId, HOE, ITEMS, PAINTS};
+use babygame_core::village::HOUSE_IDS;
 use babygame_core::{
     Driver, GearCommand, GearError, GearOutcome, HouseId, ItemKind, Storage, VillageCommand,
     VillageError, VillageOutcome, World,
@@ -64,6 +67,8 @@ const OP_UPGRADE: u8 = 14;
 const OP_PLACE: u8 = 15;
 const OP_REMOVE: u8 = 16;
 const OP_ROTATE: u8 = 17;
+const OP_PLANT: u8 = 18;
+const OP_DIG: u8 = 19;
 
 /// The mount button: 0 hidden, 1 "get on", 2 "get off".
 const MOUNT_HIDDEN: u32 = 0;
@@ -204,6 +209,8 @@ fn decode_action(bytes: &[u8]) -> Option<Action> {
         OP_PLACE => village(VillageCommand::Place { item, slot: b }),
         OP_REMOVE => village(VillageCommand::Remove { slot: a }),
         OP_ROTATE => village(VillageCommand::Rotate { slot: a }),
+        OP_PLANT => village(VillageCommand::Plant { plot: a }),
+        OP_DIG => village(VillageCommand::Dig { plot: a }),
         _ => None,
     }
 }
@@ -235,13 +242,15 @@ fn state_json(world: &World) -> String {
             || gear.vehicle.is_some_and(|v| v.item == item.id)
             || gear.pet.is_some_and(|p| p.item == item.id)
             || world.home.slot_of(item.id).is_some();
+        let shop = HOUSE_IDS.into_iter().find(|house| house.sells(item));
         let mut json = format!(
-            "{{\"id\":{},\"key\":\"{}\",\"kind\":\"{}\",\"price\":{},\"owned\":{},\"out\":{out}",
+            "{{\"id\":{},\"key\":\"{}\",\"kind\":\"{}\",\"price\":{},\"owned\":{},\"out\":{out},\"shop\":{}",
             item.id.0,
             item.key,
             kind_key(item.kind),
             item.price_coins,
             gear.owns(item.id),
+            house_json(shop),
         );
         if item.id.vehicle_index().is_some() {
             let custom = gear.custom(item.id);
@@ -262,17 +271,28 @@ fn state_json(world: &World) -> String {
     }));
     let paints = list(PAINTS.iter().map(|paint| format!("\"{paint}\"")));
     let upgrade_prices = list(VEHICLE_UPGRADE_PRICE_COINS.map(|price| price.to_string()));
+    // The garden plot she stands on, and what grows there (stage 0 to 2).
+    let plot = world.plot_in_reach();
+    let growing = plot
+        .and_then(|plot| world.garden.plots[plot])
+        .map_or("null".to_owned(), |planted| {
+            planted.stage(world.tick).to_string()
+        });
     format!(
         "{{\"items\":[{items}],\"home\":[{home}],\"paints\":[{paints}],\
          \"coins\":{},\"riding\":{},\"inside\":{},\"door\":{},\"treats\":{},\
          \"treats_max\":{TREATS_MAX},\"treat_pack\":{TREATS_PER_PACK},\
          \"treat_pack_price\":{TREAT_PACK_PRICE_COINS},\"paint_price\":{PAINT_PRICE_COINS},\
-         \"upgrade_prices\":[{upgrade_prices}],\"happiness_max\":{PET_HAPPINESS_MAX}}}",
+         \"upgrade_prices\":[{upgrade_prices}],\"happiness_max\":{PET_HAPPINESS_MAX},\
+         \"plot\":{},\"growing\":{growing},\"hoe\":{},\"hoe_owned\":{}}}",
         world.quests.coins,
         world.player.riding,
         house_json(world.inside),
         house_json(world.door_in_reach().filter(|_| world.inside.is_none())),
         gear.treats,
+        plot.map_or("null".to_owned(), |plot| plot.to_string()),
+        gear.accessory == Some(HOE),
+        gear.owns(HOE),
     )
 }
 
@@ -328,7 +348,9 @@ fn village_feedback(
         | VillageCommand::Leave
         | VillageCommand::BuyTreats
         | VillageCommand::Remove { .. }
-        | VillageCommand::Rotate { .. } => 0,
+        | VillageCommand::Rotate { .. }
+        | VillageCommand::Plant { .. }
+        | VillageCommand::Dig { .. } => 0,
     };
     let kind = match outcome {
         VillageOutcome::Entered => "entered",
@@ -339,6 +361,8 @@ fn village_feedback(
         VillageOutcome::Placed => "placed",
         VillageOutcome::Removed => "removed",
         VillageOutcome::Rotated => "rotated",
+        VillageOutcome::Planted { .. } => "planted",
+        VillageOutcome::Dug => "dug",
     };
     done(kind, item)
 }
@@ -362,7 +386,7 @@ fn gear_message(error: GearError) -> &'static str {
 fn village_message(error: VillageError) -> &'static str {
     match error {
         VillageError::UnknownItem => "Esse item não existe mais, baby.",
-        VillageError::TooFar => "Chega mais pertinho da porta, baby.",
+        VillageError::TooFar => "Chega mais pertinho, baby.",
         VillageError::Riding => "Desce do veículo pra entrar, baby.",
         VillageError::InTheAir => "Espera pousar, baby!",
         VillageError::AlreadyInside => "Você já tá aqui dentro.",
@@ -377,6 +401,8 @@ fn village_message(error: VillageError) -> &'static str {
         VillageError::FullyUpgraded => "Já tá turbinado no máximo!",
         VillageError::UnknownSlot => "Esse cantinho não existe.",
         VillageError::EmptySlot => "Não tem nada nesse cantinho.",
+        VillageError::NoHoe => "Segura a enxada primeiro, baby! Tem na loja de acessórios.",
+        VillageError::PlotTaken => "Já tem florzinha crescendo aqui.",
     }
 }
 
@@ -407,7 +433,7 @@ mod imp {
     /// gl.js compares this with the plugin's declared version at startup.
     #[no_mangle]
     pub extern "C" fn babygame_inventory_crate_version() -> u32 {
-        2
+        3
     }
 
     pub fn show(json: &[u8]) {
@@ -490,6 +516,20 @@ mod tests {
             }))
         );
         assert_eq!(decode_action(&[OP_ENTER, 99, 0]), None);
+        assert_eq!(
+            decode_action(&[OP_ENTER, HouseId::Accessories.code(), 0]),
+            Some(Action::Village(VillageCommand::Enter {
+                house: HouseId::Accessories
+            }))
+        );
+        assert_eq!(
+            decode_action(&[OP_PLANT, 4, 0]),
+            Some(Action::Village(VillageCommand::Plant { plot: 4 }))
+        );
+        assert_eq!(
+            decode_action(&[OP_DIG, 2, 0]),
+            Some(Action::Village(VillageCommand::Dig { plot: 2 }))
+        );
         assert_eq!(
             decode_action(&[OP_PAINT, 12, 4]),
             Some(Action::Village(VillageCommand::Paint {

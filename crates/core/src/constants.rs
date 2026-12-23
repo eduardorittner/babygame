@@ -54,8 +54,9 @@ pub const PLAYER_ALTITUDE_MAX_MU: i32 =
 /// Input axes are percentages of full stick deflection.
 pub const INPUT_AXIS_MAX: i8 = 100;
 
-/// Attempts at drawing a random start direction before using a fixed one.
-pub const SPAWN_ATTEMPTS_MAX: u32 = 32;
+/// A new game starts on the plaza, this far from the north pole, facing
+/// her house.
+pub const SPAWN_DISTANCE_MU: i32 = 7_000;
 
 /// Autosave cadence: every 5 seconds of play.
 pub const SAVE_INTERVAL_TICKS: u32 = 300;
@@ -74,7 +75,7 @@ pub const QUEST_STARS_MAX: u8 = 3;
 pub const QUEST_REWARD_COINS: [u64; QUEST_STARS_MAX as usize] = [10, 25, 50];
 
 /// Items in the catalog (`gear::ITEMS`). What she owns is a `u64` bitmask.
-pub const ITEMS_COUNT: usize = 29;
+pub const ITEMS_COUNT: usize = 30;
 /// Vehicles and pets in the catalog: each has a record in `Gear`.
 pub const VEHICLES_COUNT: usize = 3;
 pub const PETS_COUNT: usize = 3;
@@ -121,16 +122,40 @@ pub const TREATS_MAX: u8 = 99;
 pub const TREATS_PER_PACK: u8 = 5;
 pub const TREAT_PACK_PRICE_COINS: u64 = 15;
 
-/// The village: houses stand around the plaza at the north pole, this far
-/// from it (center to center), each a circle she can't walk into.
-pub const HOUSES_COUNT: usize = 4;
-pub const HOUSE_DISTANCE_MU: i32 = 14_000;
+/// The village: her house and the boutique stand on the plaza at the north
+/// pole, the other shops farther out (see `village::HouseId::center`);
+/// each is a circle she can't walk into.
+pub const HOUSES_COUNT: usize = 5;
 pub const HOUSE_RADIUS_MU: i32 = 3_000;
 /// She can go in when this close to the door (on the wall facing the
 /// plaza).
 pub const DOOR_RANGE_MU: i32 = 2_000;
 /// Spots for furniture in her house: a 3 by 3 grid.
 pub const HOME_SLOTS: usize = 9;
+
+/// The land (`land.rs`): five areas, rings around the north pole, each
+/// opened by this many more stars of finished quests: five medium ones.
+pub const SECTIONS_COUNT: usize = 5;
+pub const STARS_PER_SECTION: u32 = 10;
+/// The mountain in area 2: a round hill, 10 m across from its middle and
+/// 5 m high. Getting within reach of its top finds the bunny.
+pub const MOUNTAIN_DISTANCE_MU: i32 = 36_000;
+pub const MOUNTAIN_RADIUS_MU: i32 = 10_000;
+pub const MOUNTAIN_HEIGHT_MU: i32 = 5_000;
+pub const BUNNY_FIND_RANGE_MU: i32 = 1_500;
+/// The garden in area 3: two rows of three plots. She plants on the plot
+/// she stands on, holding the hoe.
+pub const GARDEN_DISTANCE_MU: i32 = 60_000;
+pub const GARDEN_PLOTS: usize = 6;
+pub const GARDEN_PLOT_SPACING_MU: i32 = 1_800;
+pub const GARDEN_PLOT_RANGE_MU: i32 = 800;
+pub const FLOWER_KINDS: u8 = 4;
+/// A flower buds after a minute of play and blooms after two.
+pub const FLOWER_STAGE_TICKS: u64 = 60 * TICKS_PER_SECOND as u64;
+/// The dirt track in area 4: a ring between these radii.
+pub const TRACK_DISTANCE_MU: i32 = 84_000;
+pub const TRACK_RADIUS_INNER_MU: i32 = 4_500;
+pub const TRACK_RADIUS_OUTER_MU: i32 = 8_500;
 
 // Compile-time checks: the limits must agree with each other.
 const _: () = assert!(TICK_DURATION_US * TICKS_PER_SECOND as u64 >= 1_000_000);
@@ -155,8 +180,13 @@ const _: () = assert!(PET_FOLLOW_MU < PET_RUN_FROM_MU && PET_RUN_FROM_MU < PET_T
 const _: () = assert!(PET_RUN_MU_PER_TICK <= VEHICLE_SPEED_MAX_MU_PER_TICK);
 // Houses must not overlap each other or the plaza, and the door must be
 // reachable from outside the wall.
-const _: () = assert!(HOUSE_DISTANCE_MU > 2 * HOUSE_RADIUS_MU);
+const _: () = assert!(SPAWN_DISTANCE_MU > 0);
 const _: () = assert!(DOOR_RANGE_MU > 0);
+const _: () = assert!(SECTIONS_COUNT >= 2 && STARS_PER_SECTION > 0);
+const _: () = assert!(GARDEN_PLOTS.is_multiple_of(2) && GARDEN_PLOTS <= u8::MAX as usize);
+const _: () = assert!(2 * GARDEN_PLOT_RANGE_MU < GARDEN_PLOT_SPACING_MU);
+const _: () = assert!(TRACK_RADIUS_INNER_MU < TRACK_RADIUS_OUTER_MU);
+const _: () = assert!(MOUNTAIN_HEIGHT_MU < MOUNTAIN_RADIUS_MU);
 // One riding tick must stay a small angle, like a walking tick.
 const _: () = assert!(
     (VEHICLE_SPEED_MAX_MU_PER_TICK as i64 * ONE as i64 / PLANET_RADIUS_MU as i64)

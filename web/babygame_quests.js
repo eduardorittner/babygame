@@ -142,8 +142,10 @@
     text: "Ainda não tem nenhuma missão, baby! Anota aqui algo que você quer fazer e ganha coelhinhas quando terminar.",
   });
   const panelCoins = element("p", { class: "q-summary q-paper" });
+  const areaLine = element("p", { class: "q-summary q-area q-paper" });
   const listView = element("div", { class: "q-view" }, [
     panelCoins,
+    areaLine,
     list,
     empty,
     element("button", {
@@ -399,6 +401,11 @@
           ? ` · ${state.completed} ${state.completed > 1 ? "missões feitas" : "missão feita"}`
           : "")
     );
+    // Finished quests open the land, area by area.
+    areaLine.textContent =
+      state.stars_missing === null || state.stars_missing === undefined
+        ? `Todas as ${state.areas} áreas abertas! ⭐`
+        : `Área ${state.area} de ${state.areas} · faltam ${state.stars_missing} ⭐ pra abrir a próxima`;
   }
 
   function render() {

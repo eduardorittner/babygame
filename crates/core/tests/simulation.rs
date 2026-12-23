@@ -8,11 +8,12 @@
 mod support;
 
 use babygame_core::constants::{
-    DOOR_RANGE_MU, HOME_SLOTS, ITEMS_COUNT, PAINTS_COUNT, PAINT_PRICE_COINS, QUESTS_MAX,
-    TREATS_MAX, TREATS_PER_PACK, TREAT_PACK_PRICE_COINS,
+    DOOR_RANGE_MU, GARDEN_PLOTS, HOME_SLOTS, ITEMS_COUNT, PAINTS_COUNT, PAINT_PRICE_COINS,
+    QUESTS_MAX, TREATS_MAX, TREATS_PER_PACK, TREAT_PACK_PRICE_COINS,
 };
 use babygame_core::driver::BootOutcome;
-use babygame_core::gear::toward;
+use babygame_core::gear::{toward, BUNNY, HOE};
+use babygame_core::land;
 use babygame_core::village::HOUSE_IDS;
 use babygame_core::world::surface_chord_mu;
 use babygame_core::{
@@ -152,9 +153,10 @@ fn note_save(driver: &Driver, saves_before: u32, saved_hash: &mut Option<u64>) {
 }
 
 /// The world never goes back in time, the distances never drop, ticks
-/// never touch the quests, coins, the house or what she has and wears, a
-/// parked vehicle stays where it was parked, pets only get sadder, and
-/// she never ends a tick inside a house's walls.
+/// never touch the quests, coins, the house, the garden or what she has
+/// and wears (but she may find the bunny), a parked vehicle stays where it
+/// was parked, pets only get sadder (but a bunny found is happy), and she
+/// never ends a tick inside a house's walls or in a closed area.
 fn check_frame(before: &World, driver: &Driver) {
     let after = driver.world();
     assert!(after.tick >= before.tick);
@@ -162,9 +164,19 @@ fn check_frame(before: &World, driver: &Driver) {
     assert!(after.distance_ridden_mu >= before.distance_ridden_mu);
     assert_eq!(after.quests, before.quests);
     assert_eq!((after.inside, after.home), (before.inside, before.home));
+    assert_eq!(after.garden, before.garden);
     let (old, new) = (&before.gear, &after.gear);
+    let found = !old.owns(BUNNY) && new.owns(BUNNY);
+    if found {
+        let summit = surface_chord_mu(after.player.position, land::mountain_summit());
+        assert!(summit <= i64::from(babygame_core::constants::BUNNY_FIND_RANGE_MU));
+    }
+    let mut owned_before = old.owned;
+    if found {
+        owned_before |= 1 << (BUNNY.0 - 1);
+    }
     assert_eq!(
-        (old.owned, old.outfit, old.accessory, old.pet_accessory),
+        (owned_before, old.outfit, old.accessory, old.pet_accessory),
         (new.owned, new.outfit, new.accessory, new.pet_accessory)
     );
     assert_eq!(
@@ -172,9 +184,17 @@ fn check_frame(before: &World, driver: &Driver) {
         (new.treats, new.vehicle_custom)
     );
     assert_eq!(old.pet.map(|p| p.item), new.pet.map(|p| p.item));
-    for (old, new) in old.pet_happiness.iter().zip(new.pet_happiness) {
+    let bunny = BUNNY.pet_index().expect("a pet");
+    for (index, (old, new)) in old.pet_happiness.iter().zip(new.pet_happiness).enumerate() {
+        if found && index == bunny {
+            continue;
+        }
         assert!(new <= *old, "a pet got happier on its own");
     }
+    assert!(land::is_open(
+        after.player.position,
+        after.sections_unlocked()
+    ));
     if after.tick > before.tick && after.player.position != before.player.position {
         for house in HOUSE_IDS {
             let distance = surface_chord_mu(after.player.position, house.center());
@@ -477,7 +497,7 @@ impl Visit {
 fn shop_command(prng: &mut Prng, house: HouseId) -> VillageCommand {
     let sold: Vec<ItemId> = babygame_core::gear::ITEMS
         .iter()
-        .filter(|item| house.sells(item.kind))
+        .filter(|item| house.sells(item))
         .map(|item| item.id)
         .collect();
     let item = if prng.chance(9, 10) {
@@ -497,16 +517,19 @@ fn shop_command(prng: &mut Prng, house: HouseId) -> VillageCommand {
         (HouseId::Home, 1) => VillageCommand::Place { item, slot },
         (HouseId::Home, 2) => VillageCommand::Rotate { slot },
         (HouseId::Home, _) => VillageCommand::Remove { slot },
-        (HouseId::Boutique, _) => VillageCommand::Buy { item },
+        (HouseId::Boutique | HouseId::Accessories, _) => VillageCommand::Buy { item },
     }
 }
 
 /// Any village command, wherever she is.
 fn random_village_command(prng: &mut Prng) -> VillageCommand {
     let house = HOUSE_IDS[below(prng, HOUSE_IDS.len() as u32) as usize];
-    match below(prng, 3) {
+    let plot = below(prng, GARDEN_PLOTS as u32 + 1) as u8;
+    match below(prng, 5) {
         0 => VillageCommand::Enter { house },
         1 => VillageCommand::Leave,
+        2 => VillageCommand::Plant { plot },
+        3 => VillageCommand::Dig { plot },
         _ => shop_command(prng, house),
     }
 }
@@ -534,6 +557,17 @@ fn check_village_command(
                     surface_chord_mu(before.player.position, house.door())
                         > i64::from(DOOR_RANGE_MU)
                 ),
+                (
+                    VillageError::TooFar,
+                    VillageCommand::Plant { plot } | VillageCommand::Dig { plot },
+                ) => assert_ne!(
+                    land::plot_near(before.player.position),
+                    Some(usize::from(plot))
+                ),
+                (VillageError::NoHoe, _) => assert_ne!(before.gear.accessory, Some(HOE)),
+                (VillageError::PlotTaken, VillageCommand::Plant { plot }) => {
+                    assert!(before.garden.plots[usize::from(plot)].is_some())
+                }
                 (VillageError::Riding, _) => assert!(before.player.riding),
                 (VillageError::InTheAir, _) => assert!(!before.player.grounded),
                 (VillageError::AlreadyOwned, VillageCommand::Buy { item }) => {
@@ -582,7 +616,7 @@ fn check_village_command(
             assert!(after
                 .inside
                 .expect("inside")
-                .sells(item.item().expect("exists").kind));
+                .sells(item.item().expect("exists")));
         }
         (VillageCommand::BuyTreats, VillageOutcome::Bought { price_coins }) => {
             assert_eq!(after.gear.treats, before.gear.treats + TREATS_PER_PACK);
@@ -611,6 +645,15 @@ fn check_village_command(
                 |world: &World| world.home.slots[usize::from(slot)].expect("there").rotation;
             assert_eq!(turns(after), (turns(before) + 1) % 4);
         }
+        (VillageCommand::Plant { plot }, VillageOutcome::Planted { flower }) => {
+            let planted = after.garden.plots[usize::from(plot)].expect("planted");
+            assert_eq!((planted.flower, planted.planted_tick), (flower, after.tick));
+            assert_eq!(before.gear.accessory, Some(HOE));
+        }
+        (VillageCommand::Dig { plot }, VillageOutcome::Dug) => {
+            assert!(before.garden.plots[usize::from(plot)].is_some());
+            assert!(after.garden.plots[usize::from(plot)].is_none());
+        }
         mismatch => panic!("outcome does not match its command: {mismatch:?}"),
     }
 }
@@ -619,12 +662,14 @@ fn check_village_command(
 /// the visits silently fail shows up.
 #[test]
 fn visits_reach_every_shop() {
-    let mut entered = [false; 4];
+    let mut entered = [false; babygame_core::constants::HOUSES_COUNT];
     let mut bought = 0;
     for seed in 1..=16u64 {
         let mut prng = Prng::new(seed);
         let mut world = World::new(seed);
         world.quests.coins = 10_000;
+        // Every area open, so every shop can be reached.
+        world.quests.stars_earned = 40;
         for house in HOUSE_IDS {
             let mut visit = Visit {
                 house,
@@ -649,6 +694,6 @@ fn visits_reach_every_shop() {
             bought = world.gear.owned.count_ones();
         }
     }
-    assert_eq!(entered, [true; 4], "some house was never entered");
+    assert!(entered.iter().all(|&e| e), "some house was never entered");
     assert!(bought > 0, "nothing was ever bought");
 }
