@@ -35,10 +35,64 @@ const PLANET_SEGMENTS: usize = 112;
 const PLANET_RINGS_PER_CHUNK: usize = 6;
 const _: () = assert!(PLANET_RINGS_PER_CHUNK * PLANET_SEGMENTS * 6 < 5000);
 
+/// The cartoon outline: each body surface drawn again, pushed out along its
+/// normals, in ink, showing only its inside (back faces). The inside peeks
+/// out only around the edges of the shape as seen from the camera, which
+/// draws a line along every silhouette, including an ear in front of the
+/// head. In meters; she is about 1 m tall.
+const OUTLINE_WIDTH: f32 = 0.022;
+const OUTLINE_INK: Color = Color::new(0.0, 0.0, 0.0, 1.0);
+
+/// Steps per meter walked: her legs are short, so she takes quick steps.
+const STEPS_PHASE_PER_METER: f32 = 7.0;
+/// How far (radians) a leg swings forward and back.
+const STRIDE_RADIANS: f32 = 0.65;
+
+/// macroquad's own 3D vertex shader and a flat fragment shader; only the
+/// pipeline differs (front faces culled, so only the inside is drawn).
+const OUTLINE_VERTEX: &str = r#"#version 100
+attribute vec3 position;
+attribute vec2 texcoord;
+attribute vec4 color0;
+varying lowp vec4 color;
+uniform mat4 Model;
+uniform mat4 Projection;
+void main() {
+    gl_Position = Projection * Model * vec4(position, 1);
+    color = color0 / 255.0;
+}"#;
+const OUTLINE_FRAGMENT: &str = r#"#version 100
+varying lowp vec4 color;
+void main() {
+    gl_FragColor = color;
+}"#;
+
 /// Built once at startup.
 pub struct Scene {
     planet: Vec<Mesh>,
     character: Model,
+    outline: Material,
+}
+
+fn outline_material() -> Material {
+    let pipeline_params = PipelineParams {
+        cull_face: miniquad::CullFace::Front,
+        depth_test: Comparison::LessOrEqual,
+        depth_write: true,
+        ..Default::default()
+    };
+    load_material(
+        ShaderSource::Glsl {
+            vertex: OUTLINE_VERTEX,
+            fragment: OUTLINE_FRAGMENT,
+        },
+        MaterialParams {
+            pipeline_params,
+            ..Default::default()
+        },
+    )
+    // The shaders are compiled in, so a failure is a build bug.
+    .expect("the outline shaders compile")
 }
 
 /// Animation state that only exists on screen.
@@ -72,6 +126,7 @@ impl Scene {
         Scene {
             planet,
             character: Model::character(),
+            outline: outline_material(),
         }
     }
 }
@@ -204,12 +259,12 @@ fn draw_character(scene: &Scene, world: &World, view: &Frame3, light: Vec3, swin
 
     // Limbs swing with the distance walked, so the steps match the ground
     // speed at any tilt of the stick.
-    let phase = world.distance_walked_mu as f32 / 1000.0 * 4.0;
-    let stride = phase.sin() * 0.6 * swing;
+    let phase = world.distance_walked_mu as f32 / 1000.0 * STEPS_PHASE_PER_METER;
+    let stride = phase.sin() * STRIDE_RADIANS * swing;
     let bob = phase.cos().abs() * 0.04 * swing;
     let frame = frame * Mat4::from_translation(vec3(0.0, bob, 0.0));
     let time = get_time() as f32;
-    draw_model(&scene.character, &frame, light, |name| {
+    draw_model(&scene.character, &scene.outline, &frame, light, |name| {
         pose(name, stride, swing, time)
     });
 }
@@ -234,7 +289,13 @@ fn pose(name: &str, stride: f32, swing: f32, time: f32) -> Mat4 {
 
 /// Draws every part of `model`, each lit per vertex. Parts come parents
 /// first, so one pass computes every part's final transform.
-fn draw_model(model: &Model, frame: &Mat4, light: Vec3, pose: impl Fn(&str) -> Mat4) {
+fn draw_model(
+    model: &Model,
+    outline: &Material,
+    frame: &Mat4,
+    light: Vec3,
+    pose: impl Fn(&str) -> Mat4,
+) {
     let mut globals: Vec<Mat4> = Vec::with_capacity(model.parts.len());
     for part in &model.parts {
         let parent = part.parent.map_or(*frame, |index| globals[index]);
@@ -257,8 +318,31 @@ fn draw_model(model: &Model, frame: &Mat4, light: Vec3, pose: impl Fn(&str) -> M
                 indices: primitive.indices.clone(),
                 texture: None,
             });
+            if primitive.outlined {
+                draw_outline(primitive, &global, outline);
+            }
         }
     }
+}
+
+fn draw_outline(primitive: &crate::model::Primitive, global: &Mat4, outline: &Material) {
+    let vertices = primitive
+        .positions
+        .iter()
+        .zip(&primitive.normals)
+        .map(|(&position, &normal)| {
+            let world_normal = global.transform_vector3(normal).normalize_or_zero();
+            let world = global.transform_point3(position) + world_normal * OUTLINE_WIDTH;
+            Vertex::new2(world, Vec2::ZERO, OUTLINE_INK)
+        })
+        .collect();
+    gl_use_material(outline);
+    draw_mesh(&Mesh {
+        vertices,
+        indices: primitive.indices.clone(),
+        texture: None,
+    });
+    gl_use_default_material();
 }
 
 fn draw_disc(model: &Mat4, center: Vec3, radius: f32) {

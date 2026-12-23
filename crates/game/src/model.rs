@@ -13,6 +13,8 @@ const BIN_URI: &str = "character.bin";
 
 /// macroquad clamps a single draw call at 5000 indices.
 pub const PRIMITIVE_INDICES_MAX: usize = 4_999;
+/// The material of the painted body surfaces (see `xtask/src/character.rs`).
+const OUTLINED_MATERIAL: &str = "painted";
 /// Bounds the node walk; a character has a handful of parts.
 const NODES_MAX: usize = 64;
 
@@ -23,6 +25,9 @@ pub struct Primitive {
     /// One per vertex, sRGB, ready for macroquad's vertex colors: the
     /// material's base color times the vertex color (COLOR_0), if any.
     pub colors: Vec<[f32; 3]>,
+    /// The smooth body surfaces get a cartoon outline; small details on top
+    /// (eye shines, nose, flowers) would only be smudged by one.
+    pub outlined: bool,
 }
 
 pub struct Part {
@@ -144,6 +149,7 @@ fn read_primitive(primitive: &gltf::Primitive, bin: &[u8]) -> Result<Primitive, 
         normals,
         indices: indices.into_iter().map(|index| index as u16).collect(),
         colors,
+        outlined: primitive.material().name() == Some(OUTLINED_MATERIAL),
     })
 }
 
@@ -174,6 +180,9 @@ mod tests {
                 part.parent.is_none_or(|parent| parent < index),
                 "child before its parent"
             );
+            if ["body", "head", "leg_left", "arm_left", "tail"].contains(&part.name.as_str()) {
+                assert!(part.primitives.iter().any(|primitive| primitive.outlined));
+            }
             for primitive in &part.primitives {
                 assert!(primitive.indices.len() <= PRIMITIVE_INDICES_MAX);
                 assert!(!primitive.indices.is_empty());

@@ -39,8 +39,9 @@ pub const MATERIALS: [(&str, Color); 7] = [
     ("flower_center", [1.00, 0.75, 0.10]),
 ];
 
-/// Black fur, a touch above pure black so the lighting shows her shape.
-const FUR: Color = [0.035, 0.03, 0.045];
+/// Black fur, drawn as a soft charcoal the way cartoons draw black cats, so
+/// the pure black outline (see `render.rs` in the game) shows on top of it.
+const FUR: Color = [0.075, 0.066, 0.095];
 /// Her markings (left ear, top of the head): a rosy pink.
 const PATCH: Color = [0.95, 0.30, 0.50];
 /// Muzzle, belly, inner ears, paws, tail tip.
@@ -48,6 +49,10 @@ const LIGHT_PINK: Color = [1.00, 0.62, 0.72];
 /// Around the eyes, so they show up against the black fur.
 const EYE_RING: Color = [1.00, 0.80, 0.86];
 const PUPIL: Color = [0.02, 0.015, 0.03];
+/// The cartoon outline's color, for the lines painted on (ear creases).
+const INK: Color = [0.0, 0.0, 0.0];
+/// How wide a painted ink line is, in meters, along the surface.
+const INK_LINE: f64 = 0.013;
 
 /// Mesh resolution: the edge of a sampling grid cell, in meters. Thin parts
 /// need a finer grid to stay round.
@@ -71,32 +76,32 @@ pub fn parts() -> Vec<Part> {
         },
         Part {
             name: "head",
-            translation: [0.0, 0.62, 0.0],
+            translation: [0.0, 0.54, 0.0],
             pieces: head_pieces(),
         },
         Part {
             name: "leg_left",
-            translation: [0.1, 0.28, 0.0],
+            translation: [0.1, 0.2, 0.0],
             pieces: leg.clone(),
         },
         Part {
             name: "leg_right",
-            translation: [-0.1, 0.28, 0.0],
+            translation: [-0.1, 0.2, 0.0],
             pieces: leg,
         },
         Part {
             name: "arm_left",
-            translation: [0.17, 0.56, 0.0],
+            translation: [0.17, 0.48, 0.0],
             pieces: arm_pieces(1.0),
         },
         Part {
             name: "arm_right",
-            translation: [-0.17, 0.56, 0.0],
+            translation: [-0.17, 0.48, 0.0],
             pieces: arm_pieces(-1.0),
         },
         Part {
             name: "tail",
-            translation: [0.0, 0.3, -0.16],
+            translation: [0.0, 0.22, -0.16],
             pieces: tail_pieces(),
         },
     ]
@@ -168,12 +173,30 @@ fn ear(side: f64, shrink: f64, forward: f64) -> Field {
     tilted(squash(cone, [1.0, 1.0, 0.7]), -0.42 * side, base)
 }
 
-fn head() -> Field {
-    let skull = smooth_union(
+fn skull() -> Field {
+    smooth_union(
         0.06,
         vec![ellipsoid(HEAD_CENTER, [0.4, 0.34, 0.34]), muzzle()],
-    );
-    smooth_union(0.05, vec![skull, ear(1.0, 0.0, 0.0), ear(-1.0, 0.0, 0.0)])
+    )
+}
+
+fn head() -> Field {
+    smooth_union(0.05, vec![skull(), ear(1.0, 0.0, 0.0), ear(-1.0, 0.0, 0.0)])
+}
+
+/// The crease where an ear grows out of the head: a band of the surface
+/// just outside the skull, next to the ear. The outline pass only draws
+/// where a shape's edge stands clear of what is behind it, which misses
+/// this smooth join; without the line, a black ear melts into the black
+/// head when seen from above.
+fn ear_crease(side: f64) -> Field {
+    let (skull, ear) = (skull(), ear(side, 0.0, 0.0));
+    Rc::new(move |p| {
+        let above_skull = skull(p);
+        (above_skull - INK_LINE)
+            .max(0.002 - above_skull)
+            .max(ear(p) - 0.03)
+    })
 }
 
 /// An ellipse on the face as seen from the front, projected straight back
@@ -198,6 +221,7 @@ fn head_pieces() -> Vec<(&'static str, Geometry)> {
     let mut regions: Vec<(Field, Color)> = Vec::new();
     regions.extend(EYES.map(|(x, y)| (face_ellipse(x, y, PUPIL_RADII), PUPIL)));
     regions.extend(EYES.map(|(x, y)| (face_ellipse(x, y, EYE_RING_RADII), EYE_RING)));
+    regions.extend([(ear_crease(1.0), INK), (ear_crease(-1.0), INK)]);
     regions.extend([
         // Inner ears: a smaller ear pushed forward shows only in front.
         (ear(1.0, 0.045, 0.05), LIGHT_PINK),
@@ -302,47 +326,52 @@ fn flower_crown(head: &Field) -> Vec<(&'static str, Geometry)> {
 // Relative to the feet.
 
 fn body_pieces() -> Vec<(&'static str, Geometry)> {
-    let body = ellipsoid([0.0, 0.42, 0.0], [0.21, 0.25, 0.19]);
+    let body = ellipsoid([0.0, 0.34, 0.0], [0.21, 0.25, 0.19]);
     let surface = mesh(
         &body,
-        [-0.26, 0.12, -0.24],
-        [0.26, 0.72, 0.24],
+        [-0.26, 0.04, -0.24],
+        [0.26, 0.64, 0.24],
         STEP_LARGE * 0.9,
     );
-    let regions = [(ellipsoid([0.0, 0.38, 0.2], [0.14, 0.17, 0.12]), LIGHT_PINK)];
+    let regions = [(ellipsoid([0.0, 0.3, 0.2], [0.14, 0.17, 0.12]), LIGHT_PINK)];
     vec![("painted", paint(&body, surface, &regions, FUR))]
 }
 
 // -------------------------------------------------------------------- limbs
 // Relative to the joint; limbs hang down -Y.
 
+/// Short, stubby legs: hip to sole is 0.21.
 fn leg_pieces() -> Vec<(&'static str, Geometry)> {
     let leg = smooth_union(
-        0.06,
+        0.05,
         vec![
-            round_cone([0.0, 0.0, 0.0], [0.0, -0.19, 0.0], 0.075, 0.068),
-            ellipsoid([0.0, -0.23, 0.035], [0.085, 0.06, 0.105]),
+            round_cone([0.0, 0.0, 0.0], [0.0, -0.11, 0.0], 0.075, 0.07),
+            ellipsoid([0.0, -0.15, 0.035], [0.085, 0.06, 0.105]),
         ],
     );
-    let surface = mesh(&leg, [-0.12, -0.32, -0.12], [0.12, 0.1, 0.18], STEP_SMALL);
-    let regions = [(plane_below(-0.17), LIGHT_PINK)];
+    let surface = mesh(&leg, [-0.12, -0.24, -0.12], [0.12, 0.1, 0.18], STEP_SMALL);
+    let regions = [(plane_below(-0.1), LIGHT_PINK)];
     vec![("painted", paint(&leg, surface, &regions, FUR))]
 }
 
-/// A tapered arm melting into a round paw, angled out from the body.
+/// A tapered arm angled out from the body, ending in a flat paw held level,
+/// palm to the ground, whatever the arm's angle.
 fn arm_pieces(side: f64) -> Vec<(&'static str, Geometry)> {
-    let straight = smooth_union(
-        0.05,
-        vec![
-            round_cone([0.0, 0.0, 0.0], [0.0, -0.16, 0.0], 0.065, 0.052),
-            ellipsoid([0.0, -0.2, 0.0], [0.07, 0.065, 0.07]),
-        ],
+    const TILT: f64 = 0.35;
+    const LENGTH: f64 = 0.16;
+    let upper = tilted(
+        round_cone([0.0, 0.0, 0.0], [0.0, -LENGTH, 0.0], 0.065, 0.052),
+        TILT * side,
+        [0.0, 0.0, 0.0],
     );
-    let arm = tilted(straight, 0.35 * side, [0.0, 0.0, 0.0]);
-    let surface = mesh(&arm, [-0.2, -0.32, -0.12], [0.2, 0.1, 0.12], STEP_SMALL);
-    // The paw's border is a straight cuff across the wrist.
-    let (c, s) = (cos(-0.35 * side), sin(-0.35 * side));
-    let cuff: Field = Rc::new(move |p| (p[0] * s + p[1] * c) + 0.15);
+    // The end of the tilted arm, where the paw sits.
+    let wrist = [side * LENGTH * sin(TILT), -LENGTH * cos(TILT), 0.0];
+    let paw_center = [wrist[0] + side * 0.01, wrist[1] - 0.03, 0.015];
+    let paw = ellipsoid(paw_center, [0.075, 0.045, 0.082]);
+    let arm = smooth_union(0.04, vec![upper, paw]);
+    let surface = mesh(&arm, [-0.2, -0.3, -0.12], [0.2, 0.1, 0.14], STEP_SMALL);
+    // A level cuff, so the pink paw reads as flat and horizontal.
+    let cuff = plane_below(paw_center[1] + 0.025);
     vec![("painted", paint(&arm, surface, &[(cuff, LIGHT_PINK)], FUR))]
 }
 
