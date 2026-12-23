@@ -82,8 +82,9 @@ determinism or the save format.
 - **Units last in names** (`velocity_y_mu_per_tick`, `TICK_DURATION_US`).
   Functions stay short. Comments say *why*.
 - **Save format changes:** bump `SAVE_VERSION`, and decide what happens to old
-  saves. Version 2 saves (before quests) still load, with no quests; version
-  1 saves are rejected and she starts over.
+  saves. Version 4 saves (before items) still load, with every item in the
+  bag and nothing on; version 2 saves (before quests) load with no quests;
+  version 1 saves are rejected and she starts over.
 
 ## Models
 

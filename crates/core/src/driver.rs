@@ -6,6 +6,7 @@
 //! loading and save failures are covered by the same simulation tests.
 
 use crate::constants::*;
+use crate::gear::{GearCommand, GearError, GearOutcome};
 use crate::input::Input;
 use crate::ports::{Clock, Entropy, InputSource, Storage};
 use crate::quest::{QuestCommand, QuestError, QuestOutcome};
@@ -30,6 +31,8 @@ pub struct Frame {
     pub alpha_permille: u32,
     pub jumped: bool,
     pub landed: bool,
+    pub mounted: bool,
+    pub dismounted: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -50,6 +53,8 @@ pub struct Driver {
     ticks_since_save: u32,
     /// A jump pressed during a frame that ran zero ticks must not be lost.
     jump_latched: bool,
+    /// Same for getting on or off a vehicle.
+    mount_latched: bool,
     /// Camera turn not yet applied, in turn units. A swipe arrives as one
     /// big amount; it is applied a little per tick so the view sweeps
     /// instead of jumping, and none of it is lost to a frame with no ticks.
@@ -79,6 +84,7 @@ impl Driver {
             accumulator_us: 0,
             ticks_since_save: 0,
             jump_latched: false,
+            mount_latched: false,
             turn_pending: 0,
             stats: DriverStats::default(),
         }
@@ -93,6 +99,7 @@ impl Driver {
         let input = input_source.poll();
         input.assert_valid();
         self.jump_latched |= input.jump;
+        self.mount_latched |= input.mount;
         self.turn_pending = (self.turn_pending + i32::from(input.turn))
             .clamp(-CAMERA_TURN_PENDING_MAX, CAMERA_TURN_PENDING_MAX);
 
@@ -107,12 +114,16 @@ impl Driver {
             let events = self.world.tick(Input {
                 turn: turn as i8,
                 jump: self.jump_latched,
+                mount: self.mount_latched,
                 ..input
             });
             self.jump_latched = false;
+            self.mount_latched = false;
             frame.ticks += 1;
             frame.jumped |= events.jumped;
             frame.landed |= events.landed;
+            frame.mounted |= events.mounted;
+            frame.dismounted |= events.dismounted;
         }
         if self.accumulator_us >= TICK_DURATION_US {
             self.stats.ticks_dropped += self.accumulator_us / TICK_DURATION_US;
@@ -140,6 +151,18 @@ impl Driver {
     ) -> Result<QuestOutcome, QuestError> {
         let outcome = self.world.quests.apply(command)?;
         self.world.assert_invariants();
+        self.save(storage);
+        Ok(outcome)
+    }
+
+    /// Applies an inventory command, between ticks, and saves at once if
+    /// it changed anything, like `apply`.
+    pub fn apply_gear(
+        &mut self,
+        command: GearCommand,
+        storage: &mut impl Storage,
+    ) -> Result<GearOutcome, GearError> {
+        let outcome = self.world.apply_gear(command)?;
         self.save(storage);
         Ok(outcome)
     }

@@ -325,6 +325,6 @@ impl InputSource for DeviceInput {
         // The camera looks toward -z, so "up" on the screen is -z.
         let (x, z) = self.joystick_axes().unwrap_or_else(keyboard_axes);
         let turn = self.take_turn();
-        Input::clamped(x, z, turn, jump_touch || jump_key)
+        Input::clamped(x, z, turn, jump_touch || jump_key, false)
     }
 }

@@ -7,10 +7,11 @@
 
 mod support;
 
-use babygame_core::constants::QUESTS_MAX;
+use babygame_core::constants::{ITEMS_COUNT, QUESTS_MAX};
 use babygame_core::driver::BootOutcome;
 use babygame_core::{
-    Driver, Prng, QuestCommand, QuestError, QuestId, QuestOutcome, QuestTitle, Stars,
+    Driver, GearCommand, GearError, GearOutcome, ItemId, ItemKind, Prng, QuestCommand, QuestError,
+    QuestId, QuestOutcome, QuestTitle, Stars, World,
 };
 use support::{
     env_u32, seed_from_env, Faults, SeedGuard, SimClock, SimEntropy, SimInput, SimStorage,
@@ -21,6 +22,8 @@ const FRAMES_PER_SESSION_MAX: i32 = 3_000;
 /// About one menu action every second of play: far more than a person
 /// would, so the quest log fills up, empties, and hits its limit.
 const QUEST_COMMAND_ONE_IN_FRAMES: u32 = 40;
+/// Inventory taps: often enough that vehicles come and go all the time.
+const GEAR_COMMAND_ONE_IN_FRAMES: u32 = 50;
 
 #[test]
 fn simulate_many_seeds() {
@@ -54,18 +57,28 @@ fn simulate(seed: u64) {
         check_boot(&driver, &storage, saved_hash);
         let frames = prng.range_inclusive(1, FRAMES_PER_SESSION_MAX);
         for _ in 0..frames {
+            // Each step may save; a later step's failed save must not
+            // count the world it failed to write as saved.
             let before = *driver.world();
             let saves_before = driver.stats().saves_ok;
             driver.frame(&mut clock, &mut input, &mut storage);
             check_frame(&before, &driver);
+            note_save(&driver, saves_before, &mut saved_hash);
             if prng.chance(1, QUEST_COMMAND_ONE_IN_FRAMES) {
                 let before = *driver.world();
+                let saves_before = driver.stats().saves_ok;
                 let command = random_quest_command(&mut prng, &before);
                 let result = driver.apply(command, &mut storage);
                 check_quest_command(&before, &driver, command, result);
+                note_save(&driver, saves_before, &mut saved_hash);
             }
-            if driver.stats().saves_ok > saves_before {
-                saved_hash = Some(driver.world().state_hash());
+            if prng.chance(1, GEAR_COMMAND_ONE_IN_FRAMES) {
+                let before = *driver.world();
+                let saves_before = driver.stats().saves_ok;
+                let command = random_gear_command(&mut prng);
+                let result = driver.apply_gear(command, &mut storage);
+                check_gear_command(&before, driver.world(), command, result);
+                note_save(&driver, saves_before, &mut saved_hash);
             }
             storage.age();
         }
@@ -81,14 +94,100 @@ fn simulate(seed: u64) {
     }
 }
 
-/// The world never goes back in time, the distance walked never drops, and
-/// ticks never touch the quests.
-fn check_frame(before: &babygame_core::World, driver: &Driver) {
+/// Records the world as saved if storage accepted a write since
+/// `saves_before`.
+fn note_save(driver: &Driver, saves_before: u32, saved_hash: &mut Option<u64>) {
+    if driver.stats().saves_ok > saves_before {
+        *saved_hash = Some(driver.world().state_hash());
+    }
+}
+
+/// The world never goes back in time, the distances never drop, ticks
+/// never touch the quests or what she wears, and a parked vehicle stays
+/// where it was parked.
+fn check_frame(before: &World, driver: &Driver) {
     let after = driver.world();
     assert!(after.tick >= before.tick);
     assert!(after.distance_walked_mu >= before.distance_walked_mu);
+    assert!(after.distance_ridden_mu >= before.distance_ridden_mu);
     assert_eq!(after.quests, before.quests);
+    let (old, new) = (&before.gear, &after.gear);
+    assert_eq!(
+        (old.owned, old.outfit, old.accessory),
+        (new.owned, new.outfit, new.accessory)
+    );
+    assert_eq!(
+        old.vehicle.map(|v| v.item),
+        new.vehicle.map(|v| v.item),
+        "a tick swapped the vehicle"
+    );
+    if !before.player.riding && !after.player.riding {
+        assert_eq!(old.vehicle, new.vehicle, "a parked vehicle moved");
+    }
+    if !after.player.riding {
+        assert_eq!(after.distance_ridden_mu, before.distance_ridden_mu);
+    }
     assert!(after.check().is_ok());
+}
+
+/// Any item id, including ones past the catalog, with any command.
+fn random_gear_command(prng: &mut Prng) -> GearCommand {
+    let item = ItemId(below(prng, ITEMS_COUNT as u32 + 2) as u8);
+    match below(prng, 10) {
+        0..=3 => GearCommand::Wear { item },
+        4..=5 => GearCommand::TakeOff { item },
+        6..=8 => GearCommand::Summon { item },
+        _ => GearCommand::PutAway,
+    }
+}
+
+fn check_gear_command(
+    before: &World,
+    after: &World,
+    command: GearCommand,
+    result: Result<GearOutcome, GearError>,
+) {
+    assert!(after.check().is_ok());
+    assert_eq!(after.player, before.player, "the inventory moved her");
+    assert_eq!(after.quests, before.quests);
+    let kind = |item: ItemId| item.item().map(|item| item.kind);
+    let outcome = match result {
+        Err(error) => {
+            assert_eq!(after, before, "a refused command changed the world");
+            match (error, command) {
+                (GearError::UnknownItem, _) => {}
+                (GearError::WrongKind, GearCommand::Wear { item }) => {
+                    assert_eq!(kind(item), Some(ItemKind::Vehicle))
+                }
+                (GearError::WrongKind, GearCommand::Summon { item }) => {
+                    assert_ne!(kind(item), Some(ItemKind::Vehicle))
+                }
+                (GearError::NotWorn, GearCommand::TakeOff { item }) => {
+                    assert!(!before.gear.is_worn(item))
+                }
+                (GearError::Riding, _) => assert!(before.player.riding),
+                (GearError::NoVehicle, GearCommand::PutAway) => {
+                    assert!(before.gear.vehicle.is_none())
+                }
+                other => panic!("unexpected refusal: {other:?}"),
+            }
+            return;
+        }
+        Ok(outcome) => outcome,
+    };
+    match (command, outcome) {
+        (GearCommand::Wear { item }, GearOutcome::Worn) => assert!(after.gear.is_worn(item)),
+        (GearCommand::TakeOff { item }, GearOutcome::TakenOff) => {
+            assert!(before.gear.is_worn(item) && !after.gear.is_worn(item))
+        }
+        (GearCommand::Summon { item }, GearOutcome::Summoned) => {
+            assert_eq!(after.gear.vehicle.map(|v| v.item), Some(item));
+            // Parked inside mount range: she can hop right on.
+            assert!(after.can_mount() || !after.player.grounded);
+        }
+        (GearCommand::PutAway, GearOutcome::PutAway) => assert!(after.gear.vehicle.is_none()),
+        mismatch => panic!("outcome does not match its command: {mismatch:?}"),
+    }
 }
 
 const TITLES: [&str; 6] = [
@@ -108,7 +207,7 @@ fn below(prng: &mut Prng, n: u32) -> u32 {
 
 /// Mostly sensible commands, plus the stale ones a slow or double-tapped
 /// menu sends: ids that were completed or deleted, or never existed.
-fn random_quest_command(prng: &mut Prng, world: &babygame_core::World) -> QuestCommand {
+fn random_quest_command(prng: &mut Prng, world: &World) -> QuestCommand {
     let title = QuestTitle::new(TITLES[below(prng, TITLES.len() as u32) as usize]).expect("valid");
     let stars = Stars::new(prng.range_inclusive(1, 3) as u8).expect("valid");
     let open: Vec<QuestId> = world.quests.quests().map(|quest| quest.id).collect();
@@ -126,7 +225,7 @@ fn random_quest_command(prng: &mut Prng, world: &babygame_core::World) -> QuestC
 }
 
 fn check_quest_command(
-    before: &babygame_core::World,
+    before: &World,
     driver: &Driver,
     command: QuestCommand,
     result: Result<QuestOutcome, QuestError>,

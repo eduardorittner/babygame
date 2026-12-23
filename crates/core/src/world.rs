@@ -4,9 +4,14 @@
 //! (a unit direction from the center) plus an altitude for jumps. The
 //! camera's `forward` direction is part of the state, because it decides
 //! what "up on the stick" means.
+//!
+//! On a vehicle she does not walk: she rides, with momentum. The stick sets
+//! a wanted direction and speed; the vehicle steers toward that direction
+//! a little each tick and speeds up or slows down toward that speed.
 
 use crate::constants::*;
 use crate::fixed::{normalize_wide, Vec3};
+use crate::gear::{self, Gear, GearCommand, GearError, GearOutcome, ItemKind, Vehicle};
 use crate::input::Input;
 use crate::math::isqrt_u64;
 use crate::prng::Prng;
@@ -21,11 +26,16 @@ pub struct Player {
     pub forward: Vec3,
     /// Unit vector along the surface: the last walking direction. Kept in
     /// world terms, not camera terms, so turning the camera does not turn
-    /// her. Only the character model uses it.
+    /// her. On foot only the character model uses it; while she rides it
+    /// is the vehicle's heading, which steering turns and riding follows.
     pub facing: Vec3,
     pub altitude_mu: i32,
     pub velocity_up_mu_per_tick: i32,
     pub grounded: bool,
+    /// On the vehicle in `World::gear`.
+    pub riding: bool,
+    /// Forward speed while riding; 0 on foot.
+    pub ride_speed_mu_per_tick: i32,
     /// State at the start of the last tick. Not saved: only the renderer
     /// uses it, to interpolate between ticks.
     pub position_prev: Vec3,
@@ -38,6 +48,8 @@ pub struct Player {
 pub struct TickEvents {
     pub jumped: bool,
     pub landed: bool,
+    pub mounted: bool,
+    pub dismounted: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +62,11 @@ pub struct World {
     /// The player's real-world quests and the coins they have paid.
     /// Changed only between ticks, by `Driver::apply`.
     pub quests: QuestLog,
+    /// What she has, wears, and has parked. Changed by `apply_gear`
+    /// between ticks, and by mounting and riding during them.
+    pub gear: Gear,
+    /// Lifetime total on vehicles. The renderer turns the wheels with it.
+    pub distance_ridden_mu: u64,
 }
 
 impl World {
@@ -74,12 +91,16 @@ impl World {
                 altitude_mu: 0,
                 velocity_up_mu_per_tick: 0,
                 grounded: true,
+                riding: false,
+                ride_speed_mu_per_tick: 0,
                 position_prev: position,
                 forward_prev: forward,
                 altitude_prev_mu: 0,
             },
             distance_walked_mu: 0,
             quests: QuestLog::new(),
+            gear: Gear::starter(),
+            distance_ridden_mu: 0,
         };
         world.assert_invariants();
         world
@@ -95,8 +116,16 @@ impl World {
         self.player.forward_prev = self.player.forward;
         self.player.altitude_prev_mu = self.player.altitude_mu;
         self.player_turn(input.turn);
-        self.player_walk(input);
-        let events = self.player_jump_and_fall(input);
+        let mut events = TickEvents::default();
+        if input.mount {
+            self.player_mount_or_dismount(&mut events);
+        }
+        if self.player.riding {
+            self.player_ride(input);
+        } else {
+            self.player_walk(input);
+        }
+        self.player_jump_and_fall(input, &mut events);
         self.tick += 1;
 
         self.assert_invariants();
@@ -126,9 +155,11 @@ impl World {
         player.forward = turned.tangent_to(player.position);
     }
 
-    fn player_walk(&mut self, input: Input) {
+    /// Where the stick points on the surface, and how far it is tilted
+    /// (1 ..= `INPUT_AXIS_MAX`). `None` when it is centered.
+    fn stick_direction(&self, input: Input) -> Option<(Vec3, i64)> {
         if input.move_x == 0 && input.move_z == 0 {
-            return;
+            return None;
         }
         let axis_x = i64::from(input.move_x);
         let axis_z = i64::from(input.move_z);
@@ -137,16 +168,24 @@ impl World {
         let tilt = (isqrt_u64((axis_x * axis_x + axis_z * axis_z) as u64) as i64).min(axis_max);
         assert!(tilt > 0 && tilt <= axis_max);
 
-        let player = &mut self.player;
-        let forward = player.forward;
-        let right = forward.cross(player.position).normalize();
+        let forward = self.player.forward;
+        let right = forward.cross(self.player.position).normalize();
         // Stick up (negative z) walks forward, away from the camera.
         let walk = normalize_wide(
             (i64::from(forward.x) * -axis_z + i64::from(right.x) * axis_x) / axis_max,
             (i64::from(forward.y) * -axis_z + i64::from(right.y) * axis_x) / axis_max,
             (i64::from(forward.z) * -axis_z + i64::from(right.z) * axis_x) / axis_max,
         );
+        Some((walk, tilt))
+    }
 
+    fn player_walk(&mut self, input: Input) {
+        let Some((walk, tilt)) = self.stick_direction(input) else {
+            return;
+        };
+        let axis_max = i64::from(INPUT_AXIS_MAX);
+        let player = &mut self.player;
+        let forward = player.forward;
         let step = i64::from(PLAYER_STEP_ANGLE) * tilt / axis_max;
         let one = i64::from(ONE);
         let position = normalize_wide(
@@ -174,10 +213,97 @@ impl World {
         self.distance_walked_mu = self.distance_walked_mu.saturating_add(distance_mu as u64);
     }
 
-    fn player_jump_and_fall(&mut self, input: Input) -> TickEvents {
-        let mut events = TickEvents::default();
+    /// Speeds up or slows down toward the speed the stick asks for, steers
+    /// toward where it points, and rolls along the heading.
+    fn player_ride(&mut self, input: Input) {
+        let vehicle = self.gear.vehicle.expect("riding needs a vehicle");
+        let stats = vehicle.stats();
+        let wanted = self.stick_direction(input);
+        let speed_target = wanted.map_or(0, |(_, tilt)| {
+            (i64::from(stats.speed_max_mu_per_tick) * tilt / i64::from(INPUT_AXIS_MAX)) as i32
+        });
         let player = &mut self.player;
-        if input.jump && player.grounded {
+        if let Some((direction, _)) = wanted {
+            player.facing = gear::steer(
+                player.facing,
+                player.position,
+                direction,
+                stats.steer_units_per_tick,
+            );
+        }
+        let speed = player.ride_speed_mu_per_tick;
+        player.ride_speed_mu_per_tick = if speed < speed_target {
+            (speed + stats.acceleration_mu_per_tick).min(speed_target)
+        } else {
+            (speed - VEHICLE_BRAKE_MU_PER_TICK).max(speed_target)
+        };
+        let speed = player.ride_speed_mu_per_tick;
+        assert!((0..=stats.speed_max_mu_per_tick).contains(&speed));
+        if speed > 0 {
+            let position = gear::step_along(player.position, player.facing, speed);
+            // The camera swings toward the heading, faster at speed, up to
+            // twice as fast as when walking.
+            let weight = i64::from(CAMERA_FOLLOW_WEIGHT) * i64::from(PLAYER_SPEED_MU_PER_TICK);
+            let pull = i64::from(speed.min(2 * PLAYER_SPEED_MU_PER_TICK));
+            let (forward, heading) = (player.forward, player.facing);
+            let follow = Vec3 {
+                x: ((i64::from(forward.x) * weight + i64::from(heading.x) * pull) / weight) as i32,
+                y: ((i64::from(forward.y) * weight + i64::from(heading.y) * pull) / weight) as i32,
+                z: ((i64::from(forward.z) * weight + i64::from(heading.z) * pull) / weight) as i32,
+            };
+            player.forward = follow.tangent_to(position);
+            player.facing = heading.tangent_to(position);
+            player.position = position;
+            self.distance_ridden_mu = self.distance_ridden_mu.saturating_add(speed as u64);
+        }
+        self.vehicle_follow_player();
+    }
+
+    /// While she rides, the vehicle is wherever she is.
+    fn vehicle_follow_player(&mut self) {
+        assert!(self.player.riding);
+        let vehicle = self.gear.vehicle.as_mut().expect("riding needs a vehicle");
+        vehicle.position = self.player.position;
+        vehicle.heading = self.player.facing;
+    }
+
+    /// Gets on the parked vehicle if she is close to it, or off the one
+    /// she rides. Only with her feet (or wheels) on the ground.
+    fn player_mount_or_dismount(&mut self, events: &mut TickEvents) {
+        let Some(vehicle) = self.gear.vehicle else {
+            return;
+        };
+        let player = &mut self.player;
+        if !player.grounded {
+            return;
+        }
+        if player.riding {
+            // She steps off to the left and the vehicle stays parked.
+            let left = player.position.cross(player.facing).normalize();
+            let position = gear::step_along(player.position, left, DISMOUNT_STEP_MU);
+            player.forward = player.forward.tangent_to(position);
+            player.facing = player.facing.tangent_to(position);
+            player.position = position;
+            player.riding = false;
+            player.ride_speed_mu_per_tick = 0;
+            events.dismounted = true;
+        } else if surface_chord_mu(player.position, vehicle.position) <= i64::from(MOUNT_RANGE_MU) {
+            player.position = vehicle.position;
+            player.forward = player.forward.tangent_to(vehicle.position);
+            player.facing = vehicle.heading;
+            player.riding = true;
+            events.mounted = true;
+        }
+    }
+
+    fn player_jump_and_fall(&mut self, input: Input, events: &mut TickEvents) {
+        let can_jump = !self.player.riding
+            || self
+                .gear
+                .vehicle
+                .is_some_and(|vehicle| vehicle.stats().can_hop);
+        let player = &mut self.player;
+        if input.jump && player.grounded && can_jump {
             player.velocity_up_mu_per_tick = PLAYER_JUMP_VELOCITY_MU_PER_TICK;
             player.grounded = false;
             events.jumped = true;
@@ -192,7 +318,79 @@ impl World {
                 events.landed = true;
             }
         }
-        events
+    }
+
+    /// Applies an inventory command, between ticks. A refused command
+    /// changes nothing.
+    pub fn apply_gear(&mut self, command: GearCommand) -> Result<GearOutcome, GearError> {
+        self.assert_invariants();
+        let item_of = |id: gear::ItemId| -> Result<&'static gear::Item, GearError> {
+            let item = id.item().ok_or(GearError::UnknownItem)?;
+            if !self.gear.owns(id) {
+                return Err(GearError::NotOwned);
+            }
+            Ok(item)
+        };
+        let outcome = match command {
+            GearCommand::Wear { item: id } => {
+                match item_of(id)?.kind {
+                    ItemKind::Outfit => self.gear.outfit = Some(id),
+                    ItemKind::Accessory => self.gear.accessory = Some(id),
+                    ItemKind::Vehicle => return Err(GearError::WrongKind),
+                }
+                GearOutcome::Worn
+            }
+            GearCommand::TakeOff { item: id } => {
+                item_of(id)?;
+                if self.gear.outfit == Some(id) {
+                    self.gear.outfit = None;
+                } else if self.gear.accessory == Some(id) {
+                    self.gear.accessory = None;
+                } else {
+                    return Err(GearError::NotWorn);
+                }
+                GearOutcome::TakenOff
+            }
+            GearCommand::Summon { item: id } => {
+                if item_of(id)?.kind != ItemKind::Vehicle {
+                    return Err(GearError::WrongKind);
+                }
+                if self.player.riding {
+                    return Err(GearError::Riding);
+                }
+                let player = &self.player;
+                let position =
+                    gear::step_along(player.position, player.facing, VEHICLE_SUMMON_DISTANCE_MU);
+                self.gear.vehicle = Some(Vehicle {
+                    item: id,
+                    position,
+                    heading: player.facing.tangent_to(position),
+                });
+                GearOutcome::Summoned
+            }
+            GearCommand::PutAway => {
+                if self.gear.vehicle.is_none() {
+                    return Err(GearError::NoVehicle);
+                }
+                if self.player.riding {
+                    return Err(GearError::Riding);
+                }
+                self.gear.vehicle = None;
+                GearOutcome::PutAway
+            }
+        };
+        self.assert_invariants();
+        Ok(outcome)
+    }
+
+    /// True when a mount press now would put her on a vehicle.
+    pub fn can_mount(&self) -> bool {
+        let player = &self.player;
+        !player.riding
+            && player.grounded
+            && self.gear.vehicle.is_some_and(|vehicle| {
+                surface_chord_mu(player.position, vehicle.position) <= i64::from(MOUNT_RANGE_MU)
+            })
     }
 
     /// Every invariant of a valid world. Returns the first broken one, so the
@@ -224,6 +422,24 @@ impl World {
         let velocity_max = PLAYER_JUMP_VELOCITY_MU_PER_TICK + GRAVITY_MU_PER_TICK;
         if player.velocity_up_mu_per_tick.abs() > velocity_max {
             return Err("player moving up or down too fast");
+        }
+        self.gear.check()?;
+        if player.riding {
+            let Some(vehicle) = self.gear.vehicle else {
+                return Err("riding without a vehicle");
+            };
+            if vehicle.position != player.position || vehicle.heading != player.facing {
+                return Err("the vehicle she rides is not under her");
+            }
+            let stats = vehicle.stats();
+            if !(0..=stats.speed_max_mu_per_tick).contains(&player.ride_speed_mu_per_tick) {
+                return Err("riding faster than the vehicle goes");
+            }
+            if !stats.can_hop && !player.grounded {
+                return Err("a vehicle that can't hop is in the air");
+            }
+        } else if player.ride_speed_mu_per_tick != 0 {
+            return Err("moving at riding speed on foot");
         }
         self.quests.check()
     }
@@ -272,6 +488,7 @@ pub fn surface_chord_mu(a: Vec3, b: Vec3) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gear::ItemId;
 
     const FORWARD: Input = Input {
         move_x: 0,
@@ -424,6 +641,229 @@ mod tests {
         }
         assert_eq!(landed_at, Some(airtime_ticks));
         assert!(world.player.grounded);
+    }
+
+    fn id(key: &str) -> ItemId {
+        crate::gear::item_by_key(key).expect("in the catalog").id
+    }
+
+    const MOUNT: Input = Input {
+        mount: true,
+        ..Input::IDLE
+    };
+
+    /// A world with `vehicle` summoned and her on it.
+    fn riding(seed: u64, vehicle: &str) -> World {
+        let mut world = World::new(seed);
+        world
+            .apply_gear(GearCommand::Summon { item: id(vehicle) })
+            .expect("summoned");
+        assert!(world.can_mount());
+        assert!(world.tick(MOUNT).mounted);
+        assert!(world.player.riding);
+        world
+    }
+
+    #[test]
+    fn riding_builds_up_to_more_than_walking_speed() {
+        for key in ["bicicleta", "patinete", "carrinho_rosa"] {
+            let mut world = riding(10, key);
+            let stats = world.gear.vehicle.expect("out").stats();
+            let start = world.player.position;
+            for _ in 0..TICKS_PER_SECOND * 5 {
+                world.tick(FORWARD);
+            }
+            assert_eq!(
+                world.player.ride_speed_mu_per_tick,
+                stats.speed_max_mu_per_tick
+            );
+            // Five seconds of walking is 20 m.
+            let ridden_mu = surface_chord_mu(world.player.position, start);
+            assert!(ridden_mu > 30_000, "{key}: {ridden_mu} mu");
+            assert_eq!(world.distance_walked_mu, 0, "{key}: riding is not walking");
+            assert_eq!(
+                world.gear.vehicle.expect("out").position,
+                world.player.position
+            );
+            // Let go of the stick: it rolls on a bit, then stops.
+            let mut ticks = 0;
+            while world.player.ride_speed_mu_per_tick > 0 {
+                let before = world.player.position;
+                world.tick(Input::IDLE);
+                if world.player.ride_speed_mu_per_tick > 0 {
+                    assert_ne!(world.player.position, before, "{key}: it stopped dead");
+                }
+                ticks += 1;
+                assert!(ticks < 60, "{key}: never stopped");
+            }
+            assert!(ticks > 10, "{key}: stopped after only {ticks} ticks");
+        }
+    }
+
+    #[test]
+    fn steering_is_gradual() {
+        let mut world = riding(11, "bicicleta");
+        for _ in 0..60 {
+            world.tick(FORWARD);
+        }
+        let facing = world.player.facing;
+        world.tick(Input {
+            move_x: 100,
+            ..Input::IDLE
+        });
+        // A bicycle turns atan(0.07), about 4 degrees, in a tick: not 90.
+        let cos = world.player.facing.dot(facing) / i64::from(ONE);
+        assert!(cos > i64::from(ONE) * 99 / 100, "turned too fast: {cos}");
+        assert!(cos < i64::from(ONE) * 9999 / 10_000, "did not turn: {cos}");
+    }
+
+    #[test]
+    fn mounting_needs_her_close_and_on_the_ground() {
+        let mut world = World::new(12);
+        world
+            .apply_gear(GearCommand::Summon {
+                item: id("patinete"),
+            })
+            .expect("summoned");
+        // Walk away from it for a second: 4 m.
+        for _ in 0..TICKS_PER_SECOND {
+            world.tick(Input {
+                move_z: 100,
+                ..Input::IDLE
+            });
+        }
+        assert!(!world.can_mount());
+        assert!(!world.tick(MOUNT).mounted);
+        assert!(!world.player.riding);
+        // Walk back, jump, and press mount in the air: nothing.
+        for _ in 0..TICKS_PER_SECOND {
+            world.tick(FORWARD);
+        }
+        assert!(world.can_mount());
+        world.tick(Input {
+            jump: true,
+            ..Input::IDLE
+        });
+        assert!(!world.tick(MOUNT).mounted);
+        while !world.player.grounded {
+            world.tick(Input::IDLE);
+        }
+        assert!(world.tick(MOUNT).mounted);
+    }
+
+    #[test]
+    fn getting_off_parks_the_vehicle_beside_her() {
+        let mut world = riding(13, "carrinho_rosa");
+        for _ in 0..TICKS_PER_SECOND * 2 {
+            world.tick(FORWARD);
+        }
+        let parked_at = world.player.position;
+        let events = world.tick(MOUNT);
+        assert!(events.dismounted && !world.player.riding);
+        assert_eq!(world.player.ride_speed_mu_per_tick, 0);
+        let vehicle = world.gear.vehicle.expect("still out");
+        assert_eq!(vehicle.position, parked_at);
+        let apart_mu = surface_chord_mu(world.player.position, parked_at);
+        assert!(
+            (apart_mu - i64::from(DISMOUNT_STEP_MU)).abs() < 10,
+            "{apart_mu}"
+        );
+        // On foot she walks at walking speed, and the car stays put.
+        world.tick(FORWARD);
+        assert_eq!(world.gear.vehicle.expect("still out"), vehicle);
+        assert!(world.distance_walked_mu > 0);
+        assert!(world.tick(MOUNT).mounted, "she can get right back on");
+    }
+
+    #[test]
+    fn bicycles_hop_and_cars_do_not() {
+        let mut bicycle = riding(14, "bicicleta");
+        let jump = Input {
+            jump: true,
+            ..Input::IDLE
+        };
+        assert!(bicycle.tick(jump).jumped);
+        assert!(!bicycle.tick(MOUNT).dismounted, "no getting off in the air");
+        let mut car = riding(14, "carrinho_rosa");
+        assert!(!car.tick(jump).jumped);
+        assert!(car.player.grounded);
+    }
+
+    #[test]
+    fn inventory_commands() {
+        let mut world = World::new(15);
+        let wear = |key| GearCommand::Wear { item: id(key) };
+        assert_eq!(
+            world.apply_gear(wear("tutu_bailarina")),
+            Ok(GearOutcome::Worn)
+        );
+        assert_eq!(world.apply_gear(wear("quimono_zen")), Ok(GearOutcome::Worn));
+        assert_eq!(
+            world.apply_gear(wear("oculos_coracao")),
+            Ok(GearOutcome::Worn)
+        );
+        assert_eq!(
+            world.gear.outfit,
+            Some(id("quimono_zen")),
+            "one outfit at a time"
+        );
+        assert_eq!(world.gear.accessory, Some(id("oculos_coracao")));
+        let before = world;
+        let refused = [
+            (wear("bicicleta"), GearError::WrongKind),
+            (
+                GearCommand::Summon {
+                    item: id("tunica_lua"),
+                },
+                GearError::WrongKind,
+            ),
+            (
+                GearCommand::TakeOff {
+                    item: id("tutu_bailarina"),
+                },
+                GearError::NotWorn,
+            ),
+            (
+                GearCommand::Wear { item: ItemId(99) },
+                GearError::UnknownItem,
+            ),
+            (GearCommand::PutAway, GearError::NoVehicle),
+        ];
+        for (command, error) in refused {
+            assert_eq!(world.apply_gear(command), Err(error));
+            assert_eq!(world, before, "a refused command changed the world");
+        }
+        world.gear.owned &= !id("vestido_gotico").bit_for_tests();
+        assert_eq!(
+            world.apply_gear(wear("vestido_gotico")),
+            Err(GearError::NotOwned)
+        );
+        assert_eq!(
+            world.apply_gear(GearCommand::TakeOff {
+                item: id("quimono_zen")
+            }),
+            Ok(GearOutcome::TakenOff)
+        );
+        assert_eq!(world.gear.outfit, None);
+
+        let mut world = riding(15, "bicicleta");
+        let summon = GearCommand::Summon {
+            item: id("patinete"),
+        };
+        assert_eq!(world.apply_gear(summon), Err(GearError::Riding));
+        assert_eq!(
+            world.apply_gear(GearCommand::PutAway),
+            Err(GearError::Riding)
+        );
+        world.tick(MOUNT);
+        assert_eq!(world.apply_gear(summon), Ok(GearOutcome::Summoned));
+        assert_eq!(world.gear.vehicle.expect("out").item, id("patinete"));
+        assert_eq!(
+            world.apply_gear(GearCommand::PutAway),
+            Ok(GearOutcome::PutAway)
+        );
+        assert!(world.gear.vehicle.is_none());
+        assert!(!world.tick(MOUNT).mounted);
     }
 
     #[test]

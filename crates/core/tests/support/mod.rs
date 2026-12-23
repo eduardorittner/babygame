@@ -84,7 +84,7 @@ impl Clock for SimClock {
 }
 
 /// A player who holds the stick in one direction for a while, then changes
-/// their mind, and jumps now and then.
+/// their mind, and jumps now and then, and gets on and off vehicles.
 pub struct SimInput {
     prng: Prng,
     current: Input,
@@ -118,6 +118,7 @@ impl InputSource for SimInput {
         self.hold_frames -= 1;
         let input = Input {
             jump: self.prng.chance(1, 40),
+            mount: self.prng.chance(1, 60),
             ..self.current
         };
         self.current.turn = 0;

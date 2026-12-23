@@ -10,22 +10,27 @@
 
 mod support;
 
-use babygame_core::{Driver, Input, Prng, World};
+use babygame_core::gear::{item_by_key, ITEMS};
+use babygame_core::{Driver, GearCommand, Input, ItemKind, Prng, World};
 use support::{Faults, SimClock, SimEntropy, SimInput, SimStorage};
 
 const GOLDEN_SEED: u64 = 20_261_221;
 /// Ten minutes of play at 60 ticks per second.
 const GOLDEN_TICKS: u32 = 36_000;
 
-// Changed with the turning camera (save format v4). Two reasons: the state
-// hash is the hash of the save bytes, and facing is now stored as a world
-// vector (12 bytes) instead of stick percentages (2 bytes); and the input
-// script now draws a camera turn too, which shifts every later draw. With
-// the turn draw replaced by 0 the run still walks exactly 1_773_660 mu, the
-// value before this change, so walking itself did not change.
-const GOLDEN_WORLD_HASH: u64 = 0xc4b6_3a44_caef_5375;
+// Changed with items and vehicles (save format v5). The world hash is the
+// hash of the save bytes, and a save now ends with 52 bytes of gear. The
+// run itself did not change: it walks the same 1_769_640 mu, and the same
+// world written in the version 4 layout hashes to 0xc4b6_3a44_caef_5375,
+// the value before this change. The driver hash also changed because the
+// simulated player now presses "mount" now and then, which shifts every
+// later draw of its PRNG.
+const GOLDEN_WORLD_HASH: u64 = 0xe28f_c912_9081_c95b;
 const GOLDEN_WORLD_WALKED_MU: u64 = 1_769_640;
-const GOLDEN_DRIVER_HASH: u64 = 0x0687_b494_6e83_e371;
+const GOLDEN_DRIVER_HASH: u64 = 0xd5ba_fc51_9cf9_1953;
+// Ten minutes of riding all three vehicles: see `golden_ride`.
+const GOLDEN_RIDE_HASH: u64 = 0xa21c_62f2_18c4_8034;
+const GOLDEN_RIDE_RIDDEN_MU: u64 = 970_916;
 
 /// Inputs straight from a PRNG, held for 20 ticks each.
 fn scripted_run(seed: u64, ticks: u32, world: World) -> World {
@@ -59,6 +64,60 @@ fn golden_driver() {
     let hash = driver.world().state_hash();
     println!("driver hash {hash:#018x}, tick {}", driver.world().tick);
     assert_eq!(hash, GOLDEN_DRIVER_HASH);
+}
+
+/// The script above, on vehicles: every 10 s on foot she summons the next
+/// vehicle, and she presses "mount" now and then, so she rides, parks,
+/// walks off and gets back on.
+#[test]
+fn golden_ride() {
+    let vehicles: Vec<_> = ITEMS
+        .iter()
+        .filter(|item| item.kind == ItemKind::Vehicle)
+        .map(|item| item.id)
+        .collect();
+    let mut world = World::new(GOLDEN_SEED);
+    world
+        .apply_gear(GearCommand::Wear {
+            item: item_by_key("vestido_gotico").expect("in the catalog").id,
+        })
+        .expect("worn");
+    let mut prng = Prng::new(GOLDEN_SEED ^ 0x0b1c);
+    let mut input = Input::IDLE;
+    let (mut mounts, mut summons) = (0, 0);
+    for tick in 0..GOLDEN_TICKS {
+        if tick % 600 == 0 && !world.player.riding {
+            let item = vehicles[summons % vehicles.len()];
+            world
+                .apply_gear(GearCommand::Summon { item })
+                .expect("summoned");
+            summons += 1;
+        }
+        if tick % 20 == 0 {
+            input = Input::clamped(
+                prng.range_inclusive(-100, 100),
+                prng.range_inclusive(-100, 100),
+                prng.range_inclusive(-20, 20),
+                prng.chance(1, 4),
+                prng.chance(1, 3),
+            );
+        }
+        let events = world.tick(Input {
+            jump: input.jump && tick % 20 == 0,
+            mount: input.mount && tick % 20 == 0,
+            ..input
+        });
+        mounts += u32::from(events.mounted);
+    }
+    println!(
+        "ride hash {:#018x}, ridden {} mu, walked {} mu, {mounts} mounts, {summons} summons",
+        world.state_hash(),
+        world.distance_ridden_mu,
+        world.distance_walked_mu,
+    );
+    assert!(mounts > 10 && summons > 3, "the script barely rode");
+    assert_eq!(world.state_hash(), GOLDEN_RIDE_HASH);
+    assert_eq!(world.distance_ridden_mu, GOLDEN_RIDE_RIDDEN_MU);
 }
 
 #[test]
@@ -108,6 +167,7 @@ fn scripted_run_from(seed: u64, start: u32, end: u32, mut world: World) -> World
                 prng.range_inclusive(-100, 100),
                 prng.range_inclusive(-20, 20),
                 prng.chance(1, 4),
+                false,
             );
         }
         if tick >= start {

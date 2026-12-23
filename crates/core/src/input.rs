@@ -15,6 +15,8 @@ pub struct Input {
     pub turn: i8,
     /// Jump was pressed. Edge, not level: one press, one jump.
     pub jump: bool,
+    /// Get on the vehicle nearby, or off the one she rides. An edge too.
+    pub mount: bool,
 }
 
 impl Input {
@@ -23,17 +25,19 @@ impl Input {
         move_z: 0,
         turn: 0,
         jump: false,
+        mount: false,
     };
 
     /// For platform code: clamps raw axis values into the valid range, so
     /// a sloppy device reading can never break the core's preconditions.
-    pub fn clamped(move_x: i32, move_z: i32, turn: i32, jump: bool) -> Input {
+    pub fn clamped(move_x: i32, move_z: i32, turn: i32, jump: bool, mount: bool) -> Input {
         let max = i32::from(INPUT_AXIS_MAX);
         let input = Input {
             move_x: move_x.clamp(-max, max) as i8,
             move_z: move_z.clamp(-max, max) as i8,
             turn: turn.clamp(-max, max) as i8,
             jump,
+            mount,
         };
         input.assert_valid();
         input

@@ -73,6 +73,22 @@ pub const QUEST_STARS_MAX: u8 = 3;
 /// pay more than proportionally, so the stars mean something.
 pub const QUEST_REWARD_COINS: [u64; QUEST_STARS_MAX as usize] = [10, 25, 50];
 
+/// Items in the catalog (`gear::ITEMS`). What she owns is a `u32` bitmask.
+pub const ITEMS_COUNT: usize = 14;
+/// The fastest vehicle, 12 m/s: three times walking speed.
+pub const VEHICLE_SPEED_MAX_MU_PER_TICK: i32 = 200;
+/// Speed lost per tick when the stick is let go (or held less far).
+pub const VEHICLE_BRAKE_MU_PER_TICK: i32 = 6;
+/// Steering amounts (`VehicleStats::steer_units_per_tick`) in one radian.
+pub const STEER_UNITS_PER_RADIAN: i32 = 100;
+/// She can get on a vehicle at most this far away: a step or two.
+pub const MOUNT_RANGE_MU: i32 = 2_000;
+/// A vehicle summoned from the bag parks this far in front of her, inside
+/// mount range, so she can hop right on.
+pub const VEHICLE_SUMMON_DISTANCE_MU: i32 = 1_300;
+/// Getting off, she steps this far to the vehicle's left.
+pub const DISMOUNT_STEP_MU: i32 = 800;
+
 // Compile-time checks: the limits must agree with each other.
 const _: () = assert!(TICK_DURATION_US * TICKS_PER_SECOND as u64 >= 1_000_000);
 const _: () = assert!(FRAME_ELAPSED_MAX_US / TICK_DURATION_US <= TICKS_PER_FRAME_MAX as u64);
@@ -86,3 +102,12 @@ const _: () = assert!(PLAYER_ALTITUDE_MAX_MU < PLANET_RADIUS_MU);
 const _: () = assert!(QUESTS_MAX <= u8::MAX as usize);
 const _: () = assert!(QUEST_TITLE_BYTES_MAX <= u8::MAX as usize);
 const _: () = assert!(QUEST_REWARD_COINS[0] > 0);
+const _: () = assert!(ITEMS_COUNT < u32::BITS as usize);
+// One riding tick must stay a small angle, like a walking tick.
+const _: () = assert!(
+    (VEHICLE_SPEED_MAX_MU_PER_TICK as i64 * ONE as i64 / PLANET_RADIUS_MU as i64)
+        < ONE as i64 / 100
+);
+const _: () = assert!(VEHICLE_SPEED_MAX_MU_PER_TICK > PLAYER_SPEED_MU_PER_TICK);
+const _: () = assert!(VEHICLE_SUMMON_DISTANCE_MU < MOUNT_RANGE_MU);
+const _: () = assert!(DISMOUNT_STEP_MU < MOUNT_RANGE_MU);

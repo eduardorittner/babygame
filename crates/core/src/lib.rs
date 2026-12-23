@@ -25,6 +25,7 @@
 pub mod constants;
 pub mod driver;
 pub mod fixed;
+pub mod gear;
 pub mod hash;
 pub mod input;
 pub mod math;
@@ -36,6 +37,7 @@ pub mod world;
 
 pub use driver::{BootOutcome, Driver, Frame};
 pub use fixed::Vec3;
+pub use gear::{GearCommand, GearError, GearOutcome, ItemId, ItemKind};
 pub use input::Input;
 pub use ports::{Clock, Entropy, InputSource, Storage, StorageError};
 pub use prng::Prng;
