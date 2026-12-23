@@ -2,8 +2,8 @@
 //! floats and wall-clock animation are fine.
 
 use babygame_core::constants::*;
-use babygame_core::gear::ItemId;
-use babygame_core::{BootOutcome, Driver, Frame, World};
+use babygame_core::gear::{ItemId, ITEMS};
+use babygame_core::{BootOutcome, Driver, Frame, HouseId, ItemKind, World};
 use macroquad::models::Vertex;
 use macroquad::prelude::*;
 
@@ -69,13 +69,65 @@ void main() {
 /// Steps per meter ridden, for the bicycle's pedals.
 const PEDAL_PHASE_PER_METER: f32 = 4.0;
 
+/// The vehicle paints, in the order of `babygame_core::gear::PAINTS`, as
+/// sRGB. The first, "original", keeps the model's own colors.
+const PAINT_COLORS: [Option<[f32; 3]>; PAINTS_COUNT] = [
+    None,
+    Some([0.98, 0.22, 0.56]),
+    Some([0.76, 0.62, 0.98]),
+    Some([0.56, 0.92, 0.78]),
+    Some([0.13, 0.12, 0.15]),
+    Some([0.62, 0.80, 1.0]),
+];
+/// How close (per channel) a vertex color must be to a vehicle's main
+/// color to take the paint.
+const PAINT_TOLERANCE: f32 = 0.04;
+
+const HOUSES: [HouseId; HOUSES_COUNT] = [
+    HouseId::Home,
+    HouseId::Boutique,
+    HouseId::Garage,
+    HouseId::PetShop,
+];
+
+/// Inside a house: the room is drawn on its own, away from the planet,
+/// seen from a fixed camera in front of its open side.
+const ROOM_CAMERA: Vec3 = Vec3::new(0.0, 3.6, 7.2);
+const ROOM_TARGET: Vec3 = Vec3::new(0.0, 0.5, 0.0);
+const ROOM_BACKDROP: Color = Color::new(0.98, 0.86, 0.90, 1.0);
+/// The house panel covers part of the screen (web/inventory.css): the
+/// bottom 58% on a narrow screen, a 440-point column on the right on a
+/// wide one. The room is drawn in what is left.
+const ROOM_PANEL_HEIGHT_FRACTION: f32 = 0.58;
+const ROOM_PANEL_WIDTH_POINTS: f32 = 440.0;
+const ROOM_WIDE_FROM_POINTS: f32 = 760.0;
+/// The room's view is this wide for its height, or narrower (then the
+/// field of view widens so the room still fits).
+const ROOM_ASPECT_MIN: f32 = 1.2;
+const ROOM_FOVY: f32 = 0.8;
+/// Where she stands in the room, and her pet beside her.
+const ROOM_STAND: Vec3 = Vec3::new(0.0, 0.0, 1.9);
+const ROOM_PET: Vec3 = Vec3::new(0.8, 0.0, 2.0);
+/// The home's furniture spots: a 3 by 3 grid this far apart.
+const ROOM_SLOT_SPACING: f32 = 1.4;
+const ROOM_SLOTS_Z: f32 = -0.5;
+
+/// Item pictures for the menus, rendered once at startup.
+const THUMBNAIL_PIXELS: u32 = 128;
+/// From the front, a little to her left and above.
+const THUMBNAIL_VIEW: Vec3 = Vec3::new(0.5, 0.45, 1.0);
+
 /// Built once at startup.
 pub struct Scene {
     planet: Vec<Mesh>,
     character: Model,
     items: Model,
+    village: Model,
     /// For each part of `items`: the radius it rolls on, if it is a wheel.
     wheel_radii: Vec<Option<f32>>,
+    /// For each vehicle (by `ItemId::vehicle_index`): its main color, the
+    /// one a paint replaces.
+    vehicle_colors: [[f32; 3]; VEHICLES_COUNT],
     outline: Material,
 }
 
@@ -130,14 +182,71 @@ impl Scene {
         }
         let items = Model::items();
         let wheel_radii = items.parts.iter().map(wheel_radius).collect();
+        let mut vehicle_colors = [[0.0; 3]; VEHICLES_COUNT];
+        for item in &ITEMS {
+            if let Some(index) = item.id.vehicle_index() {
+                vehicle_colors[index] = main_color(&items, item.key);
+            }
+        }
         Scene {
             planet,
             character: Model::character(),
             items,
+            village: Model::village(),
             wheel_radii,
+            vehicle_colors,
             outline: outline_material(),
         }
     }
+}
+
+/// The color most of a vehicle's painted body has (its wheels aside).
+fn main_color(items: &Model, key: &str) -> [f32; 3] {
+    let mut counts: Vec<([u8; 3], usize)> = Vec::new();
+    for (_, part) in items.children_of(key) {
+        if part.name.starts_with("wheel") {
+            continue;
+        }
+        for primitive in part.primitives.iter().filter(|p| p.outlined) {
+            for color in &primitive.colors {
+                let quantized = color.map(|c| (c * 255.0).round() as u8);
+                match counts.iter_mut().find(|(q, _)| *q == quantized) {
+                    Some((_, count)) => *count += 1,
+                    None => counts.push((quantized, 1)),
+                }
+            }
+        }
+    }
+    let (color, _) = counts
+        .into_iter()
+        .max_by_key(|(_, count)| *count)
+        .expect("every vehicle has a painted body");
+    color.map(|c| f32::from(c) / 255.0)
+}
+
+/// Swaps one vertex color for another: a vehicle's paint.
+#[derive(Clone, Copy)]
+struct Recolor {
+    from: [f32; 3],
+    to: [f32; 3],
+}
+
+impl Recolor {
+    fn apply(recolor: Option<Recolor>, color: [f32; 3]) -> [f32; 3] {
+        match recolor {
+            Some(r) if (0..3).all(|i| (color[i] - r.from[i]).abs() <= PAINT_TOLERANCE) => r.to,
+            _ => color,
+        }
+    }
+}
+
+fn vehicle_recolor(scene: &Scene, world: &World, id: ItemId) -> Option<Recolor> {
+    let index = id.vehicle_index()?;
+    let to = PAINT_COLORS[usize::from(world.gear.custom(id).paint)]?;
+    Some(Recolor {
+        from: scene.vehicle_colors[index],
+        to,
+    })
 }
 
 /// A wheel turns around its own X axis: its radius is how far its tire
@@ -236,6 +345,12 @@ pub fn draw(
     input: &DeviceInput,
 ) {
     let world = driver.world();
+    if let Some(house) = world.inside {
+        draw_room(scene, world, house);
+        set_default_camera();
+        draw_hud(driver, input);
+        return;
+    }
     // Interpolate between the last two ticks so motion is smooth at any
     // refresh rate (60 Hz, 120 Hz ProMotion), not just at the tick rate.
     let alpha = frame.alpha_permille as f32 / 1000.0;
@@ -259,6 +374,20 @@ pub fn draw(
     let target = if moving { 1.0 } else { 0.0 };
     animation.swing += (target - animation.swing) * (get_frame_time() * 10.0).min(1.0);
     let light = (view.up * 1.0 - view.forward * 0.8 + view.right * 0.5).normalize();
+    for house in HOUSES {
+        let center = direction(house.center());
+        let door = direction(house.door());
+        let frame = model_frame(center * units(PLANET_RADIUS_MU), center, door - center);
+        for (_, part) in scene.village.children_of(house.key()) {
+            draw_part(part, &(frame * part.local), light, &scene.outline, None);
+        }
+    }
+    if let Some(pet) = world.gear.pet {
+        let up = direction(pet.position);
+        let frame = model_frame(up * units(PLANET_RADIUS_MU), up, direction(pet.heading));
+        draw_disc(&frame, vec3(0.0, 0.03, 0.0), 0.25);
+        draw_pet(scene, world, &frame, light);
+    }
     if let (Some(vehicle), false) = (world.gear.vehicle, world.player.riding) {
         let up = direction(vehicle.position);
         let feet = up * units(PLANET_RADIUS_MU);
@@ -268,7 +397,7 @@ pub fn draw(
             vec3(0.0, 0.03, 0.0),
             vehicle_shadow_radius(vehicle.item),
         );
-        draw_vehicle(scene, vehicle.item, &frame, light, world.distance_ridden_mu);
+        draw_vehicle(scene, world, vehicle.item, &frame, light);
     }
     draw_character(scene, world, &view, light, animation.swing);
 
@@ -316,7 +445,7 @@ fn draw_character(scene: &Scene, world: &World, view: &Frame3, light: Vec3, swin
             vec3(0.0, 0.03 - altitude, 0.0),
             vehicle_shadow_radius(vehicle.item) * lift,
         );
-        draw_vehicle(scene, vehicle.item, &frame, light, world.distance_ridden_mu);
+        draw_vehicle(scene, world, vehicle.item, &frame, light);
         let key = item_key(vehicle.item);
         let seat = scene
             .items
@@ -351,31 +480,286 @@ fn draw_character(scene: &Scene, world: &World, view: &Frame3, light: Vec3, swin
     }
 }
 
-/// Draws a worn item: each of its parts moves with the character part of
-/// the same name.
+/// The parts of a worn item, each with the transform of the character
+/// part of the same name, which it moves with.
+fn worn_parts<'a>(
+    scene: &'a Scene,
+    key: &str,
+    character_globals: &[Mat4],
+) -> Vec<(&'a Part, Mat4)> {
+    scene
+        .items
+        .children_of(key)
+        .filter_map(|(_, part)| {
+            let index = scene
+                .character
+                .parts
+                .iter()
+                .position(|c| c.name == part.name)?;
+            Some((part, character_globals[index]))
+        })
+        .collect()
+}
+
 fn draw_worn(scene: &Scene, key: &str, character_globals: &[Mat4], light: Vec3) {
-    for (_, part) in scene.items.children_of(key) {
-        let Some(index) = scene
-            .character
-            .parts
-            .iter()
-            .position(|c| c.name == part.name)
-        else {
-            continue;
-        };
-        draw_part(part, &character_globals[index], light, &scene.outline);
+    for (part, global) in worn_parts(scene, key, character_globals) {
+        draw_part(part, &global, light, &scene.outline, None);
     }
 }
 
-/// Draws a vehicle at `frame`, its wheels turned by the distance ridden.
-fn draw_vehicle(scene: &Scene, id: ItemId, frame: &Mat4, light: Vec3, ridden_mu: u64) {
-    let ridden = (ridden_mu % 1_000_000_000) as f32 / 1000.0;
+/// Draws a vehicle at `frame`, in its paint, its wheels turned by the
+/// distance ridden.
+fn draw_vehicle(scene: &Scene, world: &World, id: ItemId, frame: &Mat4, light: Vec3) {
+    let ridden = (world.distance_ridden_mu % 1_000_000_000) as f32 / 1000.0;
+    let recolor = vehicle_recolor(scene, world, id);
     for (index, part) in scene.items.children_of(item_key(id)) {
         let spin = scene.wheel_radii[index].map_or(Mat4::IDENTITY, |radius| {
             Mat4::from_rotation_x(ridden / radius)
         });
-        draw_part(part, &(*frame * part.local * spin), light, &scene.outline);
+        draw_part(
+            part,
+            &(*frame * part.local * spin),
+            light,
+            &scene.outline,
+            recolor,
+        );
     }
+}
+
+/// Draws the pet that is out, and what it wears, at `frame`.
+fn draw_pet(scene: &Scene, world: &World, frame: &Mat4, light: Vec3) {
+    let Some(pet) = world.gear.pet else {
+        return;
+    };
+    // A little hop as it trots: on screen only.
+    let hop = ((get_time() as f32) * 9.0).sin().abs() * 0.03;
+    let frame = *frame * Mat4::from_translation(vec3(0.0, hop, 0.0));
+    let keys = [Some(pet.item), world.gear.pet_accessory];
+    for key in keys.into_iter().flatten().map(item_key) {
+        for (_, part) in scene.village.children_of(key) {
+            draw_part(part, &(frame * part.local), light, &scene.outline, None);
+        }
+    }
+}
+
+/// Inside a house: its room, her standing in it, her pet beside her, and
+/// at home, the furniture on its spots.
+fn draw_room(scene: &Scene, world: &World, house: HouseId) {
+    clear_background(ROOM_BACKDROP);
+    set_camera(&RoomCamera::new());
+    let light = (ROOM_CAMERA - ROOM_TARGET).normalize() + Vec3::Y * 0.6;
+    let light = light.normalize();
+    for (_, part) in scene.village.children_of("sala") {
+        draw_part(part, &part.local, light, &scene.outline, None);
+    }
+    if house == HouseId::Home {
+        for (slot, placed) in world.home.slots.iter().enumerate() {
+            let Some(placed) = placed else {
+                continue;
+            };
+            let column = (slot % 3) as f32 - 1.0;
+            let row = (slot / 3) as f32 - 1.0;
+            let spot = vec3(
+                column * ROOM_SLOT_SPACING,
+                0.0,
+                ROOM_SLOTS_Z + row * ROOM_SLOT_SPACING,
+            );
+            let frame = Mat4::from_translation(spot)
+                * Mat4::from_rotation_y(f32::from(placed.rotation) * std::f32::consts::FRAC_PI_2);
+            for (_, part) in scene.village.children_of(item_key(placed.item)) {
+                draw_part(part, &(frame * part.local), light, &scene.outline, None);
+            }
+        }
+    }
+    if world.gear.pet.is_some() {
+        draw_pet(scene, world, &Mat4::from_translation(ROOM_PET), light);
+    }
+    let time = get_time() as f32;
+    let globals = draw_model(
+        &scene.character,
+        &scene.outline,
+        &Mat4::from_translation(ROOM_STAND),
+        light,
+        |name| pose(name, 0.0, 0.0, time),
+    );
+    for worn in [world.gear.outfit, world.gear.accessory]
+        .into_iter()
+        .flatten()
+    {
+        draw_worn(scene, item_key(worn), &globals, light);
+    }
+}
+
+/// The room's camera: a perspective view squeezed into the part of the
+/// screen the house panel leaves free.
+struct RoomCamera {
+    matrix: Mat4,
+}
+
+impl RoomCamera {
+    fn new() -> RoomCamera {
+        let (width, height) = (screen_width(), screen_height());
+        // The free part, as fractions of the screen.
+        let (free_width, free_height) = if width >= ROOM_WIDE_FROM_POINTS {
+            (1.0 - ROOM_PANEL_WIDTH_POINTS / width, 1.0)
+        } else {
+            (1.0, 1.0 - ROOM_PANEL_HEIGHT_FRACTION)
+        };
+        let aspect = width * free_width / (height * free_height);
+        let fovy = if aspect >= ROOM_ASPECT_MIN {
+            ROOM_FOVY
+        } else {
+            2.0 * ((ROOM_FOVY / 2.0).tan() * ROOM_ASPECT_MIN / aspect).atan()
+        };
+        let view = Mat4::perspective_rh_gl(fovy, aspect, 0.1, 100.0)
+            * Mat4::look_at_rh(ROOM_CAMERA, ROOM_TARGET, Vec3::Y);
+        // Shrink the whole view into the free part: the left of the screen,
+        // or its top.
+        let squeeze = Mat4::from_cols(
+            Vec4::new(free_width, 0.0, 0.0, 0.0),
+            Vec4::new(0.0, free_height, 0.0, 0.0),
+            Vec4::Z,
+            Vec4::new(free_width - 1.0, 1.0 - free_height, 0.0, 1.0),
+        );
+        RoomCamera {
+            matrix: squeeze * view,
+        }
+    }
+}
+
+impl Camera for RoomCamera {
+    fn matrix(&self) -> Mat4 {
+        self.matrix
+    }
+
+    fn depth_enabled(&self) -> bool {
+        true
+    }
+
+    fn render_pass(&self) -> Option<macroquad::texture::RenderPass> {
+        None
+    }
+
+    fn viewport(&self) -> Option<(i32, i32, i32, i32)> {
+        None
+    }
+}
+
+/// An item's picture, `width` by `height` RGBA pixels, top row first.
+pub struct Thumbnail {
+    pub item: ItemId,
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// What an item's picture shows: its parts, placed. Clothes and
+/// accessories are shown on her, pet accessories on a kitten.
+fn preview_parts(scene: &Scene, id: ItemId) -> Vec<(&Part, Mat4, Option<Recolor>)> {
+    let item = id.item().expect("a catalog item");
+    let placed = |model: &'static str| -> Vec<(&Part, Mat4, Option<Recolor>)> {
+        let model = if model == "items" {
+            &scene.items
+        } else {
+            &scene.village
+        };
+        model
+            .children_of(item.key)
+            .map(|(_, part)| (part, part.local, None))
+            .collect()
+    };
+    match item.kind {
+        ItemKind::Vehicle => placed("items"),
+        ItemKind::Furniture | ItemKind::Pet => placed("village"),
+        ItemKind::PetAccessory => {
+            let mut parts: Vec<_> = scene
+                .village
+                .children_of("gatinho")
+                .map(|(_, part)| (part, part.local, None))
+                .collect();
+            parts.extend(placed("village"));
+            parts
+        }
+        ItemKind::Outfit | ItemKind::Accessory => {
+            let mut globals: Vec<Mat4> = Vec::new();
+            let mut parts = Vec::new();
+            for part in &scene.character.parts {
+                let parent = part.parent.map_or(Mat4::IDENTITY, |index| globals[index]);
+                let global = parent * part.local;
+                globals.push(global);
+                parts.push((part, global, None));
+            }
+            parts.extend(
+                worn_parts(scene, item.key, &globals)
+                    .into_iter()
+                    .map(|(part, global)| (part, global, None)),
+            );
+            parts
+        }
+    }
+}
+
+/// Renders every item's picture. Call once, before the first frame: it
+/// draws into textures of its own and reads them back.
+pub fn thumbnails(scene: &Scene) -> Vec<Thumbnail> {
+    let size = THUMBNAIL_PIXELS;
+    let target = render_target_ex(
+        size,
+        size,
+        RenderTargetParams {
+            sample_count: 1,
+            depth: true,
+        },
+    );
+    let mut thumbnails = Vec::with_capacity(ITEMS.len());
+    for item in &ITEMS {
+        let parts = preview_parts(scene, item.id);
+        let (mut low, mut high) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+        for (part, global, _) in &parts {
+            for primitive in &part.primitives {
+                for &position in &primitive.positions {
+                    let p = global.transform_point3(position);
+                    low = low.min(p);
+                    high = high.max(p);
+                }
+            }
+        }
+        let center = (low + high) / 2.0;
+        let radius = (high - low).length() / 2.0;
+        let camera = Camera3D {
+            position: center + THUMBNAIL_VIEW.normalize() * radius * 2.5,
+            target: center,
+            up: Vec3::Y,
+            aspect: Some(1.0),
+            render_target: Some(target.clone()),
+            ..Default::default()
+        };
+        set_camera(&camera);
+        clear_background(Color::new(0.0, 0.0, 0.0, 0.0));
+        let light = (THUMBNAIL_VIEW.normalize() + Vec3::Y * 0.5).normalize();
+        for (part, global, recolor) in &parts {
+            draw_part(part, global, light, &scene.outline, *recolor);
+        }
+        // Switching cameras runs the queued draws.
+        set_default_camera();
+        let image = target.texture.get_texture_data();
+        // GL reads from the bottom row up.
+        let row_bytes = size as usize * 4;
+        let rgba = image
+            .bytes
+            .chunks_exact(row_bytes)
+            .rev()
+            .flatten()
+            .copied()
+            .collect();
+        thumbnails.push(Thumbnail {
+            item: item.id,
+            width: size,
+            height: size,
+            rgba,
+        });
+    }
+    thumbnails
 }
 
 /// Her pose on a vehicle: hands on the handlebar or the wheel, and on the
@@ -428,12 +812,18 @@ fn draw_model(
         let parent = part.parent.map_or(*frame, |index| globals[index]);
         let global = parent * part.local * pose(&part.name);
         globals.push(global);
-        draw_part(part, &global, light, outline);
+        draw_part(part, &global, light, outline, None);
     }
     globals
 }
 
-fn draw_part(part: &Part, global: &Mat4, light: Vec3, outline: &Material) {
+fn draw_part(
+    part: &Part,
+    global: &Mat4,
+    light: Vec3,
+    outline: &Material,
+    recolor: Option<Recolor>,
+) {
     {
         let global = *global;
         for primitive in &part.primitives {
@@ -444,6 +834,7 @@ fn draw_part(part: &Part, global: &Mat4, light: Vec3, outline: &Material) {
                 .zip(&primitive.colors)
                 .map(|((&position, &normal), &base)| {
                     let world_normal = global.transform_vector3(normal).normalize_or_zero();
+                    let base = Recolor::apply(recolor, base);
                     let color = shade(base, world_normal, light, CHARACTER_AMBIENT);
                     Vertex::new2(global.transform_point3(position), Vec2::ZERO, color)
                 })

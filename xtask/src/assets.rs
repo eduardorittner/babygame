@@ -14,6 +14,7 @@ use crate::character::{self, Part};
 use crate::items;
 use crate::json::Json;
 use crate::sdf::{Color, Geometry};
+use crate::village;
 
 /// macroquad draws at most 4999 indices per call; bigger meshes are split.
 const INDICES_PER_PRIMITIVE_MAX: usize = 4998;
@@ -33,11 +34,14 @@ pub fn run(workspace: &Path, check: bool) -> ExitCode {
         "character",
     );
     let (items_gltf, items_bin) = build(&items::MATERIALS, items::models(), "items");
+    let (village_gltf, village_bin) = build(&village::MATERIALS, village::models(), "village");
     let outputs = [
         (assets.join("character.gltf"), character_gltf),
         (assets.join("character.bin"), character_bin),
         (assets.join("items.gltf"), items_gltf),
         (assets.join("items.bin"), items_bin),
+        (assets.join("village.gltf"), village_gltf),
+        (assets.join("village.bin"), village_bin),
     ];
     if check {
         let mut stale = false;

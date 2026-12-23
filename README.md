@@ -25,7 +25,8 @@ crates/core/   babygame-core: the game. Deterministic, no dependencies, no float
   src/driver.rs    real frames -> fixed 60 Hz ticks, boot/load, autosave
   src/ports.rs     Clock, Entropy, InputSource, Storage: the only doors in
   src/quest.rs     quests, their limits and rewards
-  src/gear.rs      items (outfits, accessories, vehicles) and riding
+  src/gear.rs      items (outfits, accessories, vehicles, furniture, pets) and riding
+  src/village.rs   the houses: where they stand, what they sell, decorating
   src/save.rs      fixed-size, versioned, checksummed save format
   tests/           golden-hash determinism tests + seeded fault simulation
 crates/game/   babygame: the platform shell. macroquad, touch, localStorage, drawing.
@@ -101,6 +102,18 @@ named after the character part they follow (`body`, `arm_left`, `head`...)
 and move with it. A vehicle has a `frame` or `body`, `wheel_*` parts with
 their origins on the axles (the renderer spins them as she rides), and an
 empty `seat` node where she sits.
+
+The village is in `assets/village.gltf`, designed in `xtask/src/village.rs`:
+the four houses (named by their key: `casa`, `boutique`, `garagem`,
+`pet_shop`), `sala` (the room drawn inside every house), the furniture, the
+pets and the pet accessories (named by their catalog keys). These are
+simple placeholders for now. Pet accessories are in the pets' coordinates:
+all three pets share the same body, neck and head spots.
+
+The menus show each item's real model: the game renders a picture of every
+item once at startup (`render::thumbnails`) and hands the pixels to the
+page. Clothes and accessories are shown on her, pet accessories on the
+kitten.
 
 The player model, `assets/character.gltf`, is a black kitten with pink
 markings and a flower crown. It is generated from code by
@@ -190,9 +203,11 @@ The desktop build has no menu, but it still keeps the quests in its save.
 ## Items and vehicles
 
 Everything she owns is in the core (`crates/core/src/gear.rs`) and in the
-save: 6 outfits (one at a time), 5 accessories (one at a time) and 3
-vehicles. She has them all from the start. Only one vehicle is out at a
-time: summoning one parks it in front of her; she gets on when she is on
+save: 6 outfits (one at a time), 5 accessories (one at a time), 3
+vehicles, 8 pieces of furniture, 3 pets and 4 pet accessories. A new game
+starts with nothing: quests pay the bunnies, and the village's shops sell
+everything (saves from before the shops keep the 14 items they had). Only
+one vehicle is out at a time: summoning one parks it in front of her; she gets on when she is on
 the ground and close to it, and when she gets off it stays parked beside
 her. Each vehicle has its own top speed, acceleration and turning (the
 pink car is fastest but cannot jump; the bike and the scooter can hop).
@@ -203,7 +218,30 @@ The inventory menu (`web/babygame_inventory.js`, `web/inventory.css`) works
 like the quest menu: Rust sends the items as JSON after every change, and
 the menu sends back actions, which `crates/game/src/inventory.rs` turns into
 core commands. It also shows the **Subir!** / **Descer** button when she can
-get on or is riding.
+get on or is riding, and an **Entrar** button at a house's door.
+
+## The village
+
+Four houses stand around the north pole, 14 m from it
+(`crates/core/src/village.rs`); their walls are solid, and she goes in
+through the door, on foot. Inside, the game shows a room and the house's
+panel (a sheet over the bottom of the screen); **Sair** leaves.
+
+- **Minha Casinha** (her home): a 3 by 3 grid of spots to decorate with
+  furniture (place, turn, put away), the furniture shop, and the
+  wardrobe. Outfits only change here; accessories change anywhere.
+- **Boutique:** outfits and accessories.
+- **Garagem:** vehicles, 6 paints (40 bunnies each) and two speed
+  upgrades (+15% top speed and a little more acceleration each, 100
+  then 200 bunnies).
+- **Pet Shop:** a kitten, a puppy and a bunny, 4 pet accessories, and
+  treats (5 for 15 bunnies, up to 99). A pet out follows her (it catches
+  up at once if left far behind). Its happiness drops by one every 2
+  minutes and a treat raises it by 25.
+
+Everything here is a core rule, saved at once and covered by the golden
+hashes and the simulation. Save version 6 added the village; version 5
+saves load with their items and an empty house.
 
 ## Controls
 
@@ -220,8 +258,11 @@ get on or is riding.
   complete it, or tap a quest to edit or delete it. Your bunnies
   (coelhinhas) show next to the button.
 - **Inventory:** the bow button next to it opens the **Inventário**, with
-  tabs for outfits (**Roupinhas**), accessories (**Acessórios**) and
-  vehicles (**Veículos**). Tap **Usar** / **Tirar** to put something on or
-  take it off, and **Chamar** to bring a vehicle. Then tap **Subir!** in the
+  tabs for outfits (**Roupinhas**), accessories (**Acessórios**),
+  vehicles (**Veículos**) and pets (**Bichinhos**). Tap **Usar** /
+  **Tirar** to put something on or take it off (outfits: at home), and
+  **Chamar** to bring a vehicle or a pet. Then tap **Subir!** in the
   lower right corner to get on, steer with the joystick as when walking, and
   tap **Descer** to get off.
+- **Village:** walk to a house's door (the plaza is at the north pole) and
+  tap **Entrar**.

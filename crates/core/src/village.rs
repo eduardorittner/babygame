@@ -1,0 +1,260 @@
+//! The village: four houses around a plaza at the planet's north pole.
+//!
+//! - Her house (`Home`): she decorates it with furniture on a 3 by 3 grid
+//!   of spots, buys more furniture there, and changes outfits in its
+//!   wardrobe (the only place she can).
+//! - The boutique sells outfits and accessories.
+//! - The garage sells vehicles, paints them and upgrades them.
+//! - The pet shop sells pets, pet accessories and treats.
+//!
+//! Each house is a circle on the surface she can't walk or ride into. She
+//! goes in through the door, which faces the plaza, when she stands close
+//! to it on foot. Inside, the world keeps ticking but she stays put; the
+//! shell shows the house's menu until she leaves.
+//!
+//! Buying, painting, decorating, entering and leaving are commands, like
+//! the quest and gear commands: applied between ticks, saved at once, and
+//! a refused one changes nothing.
+
+use crate::constants::*;
+use crate::fixed::{normalize_wide, Vec3};
+use crate::gear::{self, ItemId, ItemKind};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum HouseId {
+    Home,
+    Boutique,
+    Garage,
+    PetShop,
+}
+
+pub const HOUSE_IDS: [HouseId; HOUSES_COUNT] = [
+    HouseId::Home,
+    HouseId::Boutique,
+    HouseId::Garage,
+    HouseId::PetShop,
+];
+
+impl HouseId {
+    /// The byte a save stores (0 is "outside").
+    pub fn code(self) -> u8 {
+        match self {
+            HouseId::Home => 1,
+            HouseId::Boutique => 2,
+            HouseId::Garage => 3,
+            HouseId::PetShop => 4,
+        }
+    }
+
+    pub fn from_code(code: u8) -> Option<HouseId> {
+        HOUSE_IDS.into_iter().find(|house| house.code() == code)
+    }
+
+    /// Stable name for the shell.
+    pub fn key(self) -> &'static str {
+        match self {
+            HouseId::Home => "casa",
+            HouseId::Boutique => "boutique",
+            HouseId::Garage => "garagem",
+            HouseId::PetShop => "pet_shop",
+        }
+    }
+
+    /// Whether this house sells items of `kind`.
+    pub fn sells(self, kind: ItemKind) -> bool {
+        matches!(
+            (self, kind),
+            (HouseId::Home, ItemKind::Furniture)
+                | (HouseId::Boutique, ItemKind::Outfit | ItemKind::Accessory)
+                | (HouseId::Garage, ItemKind::Vehicle)
+                | (HouseId::PetShop, ItemKind::Pet | ItemKind::PetAccessory)
+        )
+    }
+
+    /// The middle of the house: a unit vector, like positions.
+    pub fn center(self) -> Vec3 {
+        // Around the pole, a quarter turn apart: at angle a from the pole,
+        // the direction is (sin a cos t, cos a, sin a sin t).
+        let angle = gear::surface_angle(HOUSE_DISTANCE_MU);
+        let one = i64::from(ONE);
+        // sin and cos of a small angle, to the precision positions need
+        // (a < 0.5 rad, so the next terms are below 1e-3 relative).
+        let sin = angle - angle * angle / one * angle / one / 6;
+        let cos =
+            one - angle * angle / one / 2 + angle * angle / one * angle / one * angle / one / 24;
+        let (x, z) = match self {
+            HouseId::Home => (sin, 0),
+            HouseId::Boutique => (0, sin),
+            HouseId::Garage => (-sin, 0),
+            HouseId::PetShop => (0, -sin),
+        };
+        normalize_wide(x, cos, z)
+    }
+
+    /// The door: on the wall, facing the plaza.
+    pub fn door(self) -> Vec3 {
+        let center = self.center();
+        gear::step_along(center, Vec3::UP.tangent_to(center), HOUSE_RADIUS_MU)
+    }
+}
+
+/// Moves a point out of any house it is inside, to the nearest spot on
+/// that house's wall. Houses don't overlap, so one pass is enough.
+pub fn push_out_of_houses(position: Vec3) -> Vec3 {
+    for house in HOUSE_IDS {
+        let center = house.center();
+        let distance = crate::world::surface_chord_mu(position, center);
+        if distance >= i64::from(HOUSE_RADIUS_MU) {
+            continue;
+        }
+        // Straight out from the middle, or out the door if she is right
+        // at the middle (too close for a direction to mean anything).
+        let out = if distance > HOUSE_CENTER_SNAP_MU {
+            gear::toward(center, position)
+        } else {
+            Vec3::UP.tangent_to(center)
+        };
+        return gear::step_along(center, out, HOUSE_RADIUS_MU);
+    }
+    position
+}
+
+/// Closer than this to a house's middle, a point is pushed out the door.
+const HOUSE_CENTER_SNAP_MU: i64 = 100;
+
+/// The door she is close enough to go in by, if any.
+pub fn door_near(position: Vec3) -> Option<HouseId> {
+    HOUSE_IDS.into_iter().find(|house| {
+        crate::world::surface_chord_mu(position, house.door()) <= i64::from(DOOR_RANGE_MU)
+    })
+}
+
+/// A piece of furniture on one of the home's spots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Placed {
+    pub item: ItemId,
+    /// Quarter turns, 0 ..= 3.
+    pub rotation: u8,
+}
+
+/// Her house's furniture, by spot: row-major, 3 by 3, the first row by
+/// the back wall.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Home {
+    pub slots: [Option<Placed>; HOME_SLOTS],
+}
+
+impl Home {
+    pub fn new() -> Home {
+        Home {
+            slots: [None; HOME_SLOTS],
+        }
+    }
+
+    pub fn slot_of(&self, item: ItemId) -> Option<usize> {
+        self.slots
+            .iter()
+            .position(|slot| slot.is_some_and(|placed| placed.item == item))
+    }
+
+    pub fn check(&self, gear: &gear::Gear) -> Result<(), &'static str> {
+        for (index, slot) in self.slots.iter().enumerate() {
+            let Some(placed) = slot else { continue };
+            match placed.item.item() {
+                Some(item) if item.kind == ItemKind::Furniture => {}
+                _ => return Err("something that is not furniture is in the house"),
+            }
+            if !gear.owns(placed.item) {
+                return Err("furniture she does not own is in the house");
+            }
+            if placed.rotation > 3 {
+                return Err("furniture turned more than three quarters");
+            }
+            if self.slot_of(placed.item) != Some(index) {
+                return Err("the same furniture is in two spots");
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Default for Home {
+    fn default() -> Home {
+        Home::new()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VillageCommand {
+    /// Goes in through the door she stands at.
+    Enter {
+        house: HouseId,
+    },
+    Leave,
+    /// Buys an item from the shop she is in.
+    Buy {
+        item: ItemId,
+    },
+    /// A pack of treats, at the pet shop.
+    BuyTreats,
+    /// Repaints a vehicle she owns, at the garage.
+    Paint {
+        item: ItemId,
+        paint: u8,
+    },
+    /// Upgrades a vehicle she owns one level, at the garage.
+    Upgrade {
+        item: ItemId,
+    },
+    /// Puts furniture she owns on a spot at home. If it stood elsewhere it
+    /// moves; whatever stood on the spot goes back in the bag.
+    Place {
+        item: ItemId,
+        slot: u8,
+    },
+    /// Puts the furniture on a spot back in the bag.
+    Remove {
+        slot: u8,
+    },
+    /// Turns the furniture on a spot a quarter turn.
+    Rotate {
+        slot: u8,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VillageOutcome {
+    Entered,
+    Left,
+    Bought { price_coins: u64 },
+    Painted { price_coins: u64 },
+    Upgraded { price_coins: u64 },
+    Placed,
+    Removed,
+    Rotated,
+}
+
+/// Why a village command was refused. Operating errors, never bugs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VillageError {
+    UnknownItem,
+    /// Not at that house's door.
+    TooFar,
+    /// She can't ride in, or jump in.
+    Riding,
+    InTheAir,
+    AlreadyInside,
+    /// Shopping and decorating happen inside.
+    Outside,
+    /// This house doesn't sell that, or doesn't do that.
+    WrongHouse,
+    AlreadyOwned,
+    NotOwned,
+    NotEnoughCoins,
+    TreatsFull,
+    UnknownPaint,
+    SamePaint,
+    FullyUpgraded,
+    UnknownSlot,
+    EmptySlot,
+}

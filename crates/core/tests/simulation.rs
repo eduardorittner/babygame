@@ -7,11 +7,18 @@
 
 mod support;
 
-use babygame_core::constants::{ITEMS_COUNT, QUESTS_MAX};
+use babygame_core::constants::{
+    DOOR_RANGE_MU, HOME_SLOTS, ITEMS_COUNT, PAINTS_COUNT, PAINT_PRICE_COINS, QUESTS_MAX,
+    TREATS_MAX, TREATS_PER_PACK, TREAT_PACK_PRICE_COINS,
+};
 use babygame_core::driver::BootOutcome;
+use babygame_core::gear::toward;
+use babygame_core::village::HOUSE_IDS;
+use babygame_core::world::surface_chord_mu;
 use babygame_core::{
-    Driver, GearCommand, GearError, GearOutcome, ItemId, ItemKind, Prng, QuestCommand, QuestError,
-    QuestId, QuestOutcome, QuestTitle, Stars, World,
+    Driver, GearCommand, GearError, GearOutcome, HouseId, Input, InputSource, ItemId, ItemKind,
+    Prng, QuestCommand, QuestError, QuestId, QuestOutcome, QuestTitle, Stars, Vec3, VillageCommand,
+    VillageError, VillageOutcome, World,
 };
 use support::{
     env_u32, seed_from_env, Faults, SeedGuard, SimClock, SimEntropy, SimInput, SimStorage,
@@ -24,6 +31,15 @@ const FRAMES_PER_SESSION_MAX: i32 = 3_000;
 const QUEST_COMMAND_ONE_IN_FRAMES: u32 = 40;
 /// Inventory taps: often enough that vehicles come and go all the time.
 const GEAR_COMMAND_ONE_IN_FRAMES: u32 = 50;
+/// Village taps from wherever she is: mostly refused (she is outside, or
+/// far from the door), which must change nothing.
+const VILLAGE_COMMAND_ONE_IN_FRAMES: u32 = 60;
+/// Now and then she sets off for a house, goes in and shops for a while.
+const VISIT_ONE_IN_FRAMES: u32 = 300;
+/// Gives up on a walk to a house after this many frames.
+const VISIT_FRAMES_MAX: u32 = 4_000;
+/// Taps inside a house before she leaves, at most.
+const VISIT_TAPS_MAX: i32 = 12;
 
 #[test]
 fn simulate_many_seeds() {
@@ -56,14 +72,47 @@ fn simulate(seed: u64) {
         let mut driver = Driver::boot(&mut storage, &mut SimEntropy(prng.next_u64()));
         check_boot(&driver, &storage, saved_hash);
         let frames = prng.range_inclusive(1, FRAMES_PER_SESSION_MAX);
+        let mut visit: Option<Visit> = None;
         for _ in 0..frames {
             // Each step may save; a later step's failed save must not
             // count the world it failed to write as saved.
             let before = *driver.world();
             let saves_before = driver.stats().saves_ok;
-            driver.frame(&mut clock, &mut input, &mut storage);
+            match visit.as_mut() {
+                Some(walk) if walk.taps_left.is_none() => {
+                    let mut steer = Steer(walk.stick(driver.world()));
+                    driver.frame(&mut clock, &mut steer, &mut storage);
+                }
+                _ => {
+                    driver.frame(&mut clock, &mut input, &mut storage);
+                }
+            }
             check_frame(&before, &driver);
             note_save(&driver, saves_before, &mut saved_hash);
+            if visit.is_none() && prng.chance(1, VISIT_ONE_IN_FRAMES) {
+                visit = Some(Visit::new(&mut prng));
+            }
+            if let Some(walk) = visit.as_mut() {
+                let command = walk.next(&mut prng, driver.world());
+                if walk.done {
+                    visit = None;
+                }
+                if let Some(command) = command {
+                    let before = *driver.world();
+                    let saves_before = driver.stats().saves_ok;
+                    let result = driver.apply_village(command, &mut storage);
+                    check_village_command(&before, driver.world(), command, result);
+                    note_save(&driver, saves_before, &mut saved_hash);
+                }
+            }
+            if prng.chance(1, VILLAGE_COMMAND_ONE_IN_FRAMES) {
+                let before = *driver.world();
+                let saves_before = driver.stats().saves_ok;
+                let command = random_village_command(&mut prng);
+                let result = driver.apply_village(command, &mut storage);
+                check_village_command(&before, driver.world(), command, result);
+                note_save(&driver, saves_before, &mut saved_hash);
+            }
             if prng.chance(1, QUEST_COMMAND_ONE_IN_FRAMES) {
                 let before = *driver.world();
                 let saves_before = driver.stats().saves_ok;
@@ -103,19 +152,38 @@ fn note_save(driver: &Driver, saves_before: u32, saved_hash: &mut Option<u64>) {
 }
 
 /// The world never goes back in time, the distances never drop, ticks
-/// never touch the quests or what she wears, and a parked vehicle stays
-/// where it was parked.
+/// never touch the quests, coins, the house or what she has and wears, a
+/// parked vehicle stays where it was parked, pets only get sadder, and
+/// she never ends a tick inside a house's walls.
 fn check_frame(before: &World, driver: &Driver) {
     let after = driver.world();
     assert!(after.tick >= before.tick);
     assert!(after.distance_walked_mu >= before.distance_walked_mu);
     assert!(after.distance_ridden_mu >= before.distance_ridden_mu);
     assert_eq!(after.quests, before.quests);
+    assert_eq!((after.inside, after.home), (before.inside, before.home));
     let (old, new) = (&before.gear, &after.gear);
     assert_eq!(
-        (old.owned, old.outfit, old.accessory),
-        (new.owned, new.outfit, new.accessory)
+        (old.owned, old.outfit, old.accessory, old.pet_accessory),
+        (new.owned, new.outfit, new.accessory, new.pet_accessory)
     );
+    assert_eq!(
+        (old.treats, old.vehicle_custom),
+        (new.treats, new.vehicle_custom)
+    );
+    assert_eq!(old.pet.map(|p| p.item), new.pet.map(|p| p.item));
+    for (old, new) in old.pet_happiness.iter().zip(new.pet_happiness) {
+        assert!(new <= *old, "a pet got happier on its own");
+    }
+    if after.tick > before.tick && after.player.position != before.player.position {
+        for house in HOUSE_IDS {
+            let distance = surface_chord_mu(after.player.position, house.center());
+            assert!(
+                distance >= i64::from(babygame_core::constants::HOUSE_RADIUS_MU) - 10,
+                "she walked into a house"
+            );
+        }
+    }
     assert_eq!(
         old.vehicle.map(|v| v.item),
         new.vehicle.map(|v| v.item),
@@ -133,11 +201,14 @@ fn check_frame(before: &World, driver: &Driver) {
 /// Any item id, including ones past the catalog, with any command.
 fn random_gear_command(prng: &mut Prng) -> GearCommand {
     let item = ItemId(below(prng, ITEMS_COUNT as u32 + 2) as u8);
-    match below(prng, 10) {
+    match below(prng, 14) {
         0..=3 => GearCommand::Wear { item },
         4..=5 => GearCommand::TakeOff { item },
         6..=8 => GearCommand::Summon { item },
-        _ => GearCommand::PutAway,
+        9 => GearCommand::PutAway,
+        10..=11 => GearCommand::CallPet { item },
+        12 => GearCommand::SendPetHome,
+        _ => GearCommand::Feed,
     }
 }
 
@@ -150,15 +221,26 @@ fn check_gear_command(
     assert!(after.check().is_ok());
     assert_eq!(after.player, before.player, "the inventory moved her");
     assert_eq!(after.quests, before.quests);
+    assert_eq!((after.inside, after.home), (before.inside, before.home));
     let kind = |item: ItemId| item.item().map(|item| item.kind);
     let outcome = match result {
         Err(error) => {
             assert_eq!(after, before, "a refused command changed the world");
             match (error, command) {
                 (GearError::UnknownItem, _) => {}
-                (GearError::WrongKind, GearCommand::Wear { item }) => {
-                    assert_eq!(kind(item), Some(ItemKind::Vehicle))
+                (GearError::NotOwned, _) => {}
+                (GearError::WrongKind, GearCommand::Wear { item }) => assert!(matches!(
+                    kind(item),
+                    Some(ItemKind::Vehicle | ItemKind::Furniture | ItemKind::Pet)
+                )),
+                (GearError::WrongKind, GearCommand::CallPet { item }) => {
+                    assert_ne!(kind(item), Some(ItemKind::Pet))
                 }
+                (GearError::NotAtHome, _) => assert_ne!(before.inside, Some(HouseId::Home)),
+                (GearError::Indoors, _) => assert!(before.inside.is_some()),
+                (GearError::NoPet, _) => assert!(before.gear.pet.is_none()),
+                (GearError::NoTreats, GearCommand::Feed) => assert_eq!(before.gear.treats, 0),
+                (GearError::PetFull, GearCommand::Feed) => {}
                 (GearError::WrongKind, GearCommand::Summon { item }) => {
                     assert_ne!(kind(item), Some(ItemKind::Vehicle))
                 }
@@ -186,6 +268,15 @@ fn check_gear_command(
             assert!(after.can_mount() || !after.player.grounded);
         }
         (GearCommand::PutAway, GearOutcome::PutAway) => assert!(after.gear.vehicle.is_none()),
+        (GearCommand::CallPet { item }, GearOutcome::PetCalled) => {
+            assert_eq!(after.gear.pet.map(|p| p.item), Some(item))
+        }
+        (GearCommand::SendPetHome, GearOutcome::PetSentHome) => assert!(after.gear.pet.is_none()),
+        (GearCommand::Feed, GearOutcome::Fed) => {
+            assert_eq!(after.gear.treats + 1, before.gear.treats);
+            let pet = before.gear.pet.expect("fed a pet").item;
+            assert!(after.gear.happiness(pet) > before.gear.happiness(pet));
+        }
         mismatch => panic!("outcome does not match its command: {mismatch:?}"),
     }
 }
@@ -288,4 +379,276 @@ fn check_boot(driver: &Driver, storage: &SimStorage, saved_hash: Option<u64>) {
         BootOutcome::SaveRejected(_) => assert!(storage.damaged, "rejected a good save"),
         BootOutcome::StorageFailed => {}
     }
+}
+
+/// An input source that holds one input: the steering of a visit.
+struct Steer(Input);
+
+impl InputSource for Steer {
+    fn poll(&mut self) -> Input {
+        self.0
+    }
+}
+
+/// A trip to one house: walk to the plaza, then to the door, go in, tap
+/// around, leave.
+struct Visit {
+    house: HouseId,
+    reached_plaza: bool,
+    frames_left: u32,
+    /// `Some` once inside: taps before leaving.
+    taps_left: Option<i32>,
+    done: bool,
+}
+
+impl Visit {
+    fn new(prng: &mut Prng) -> Visit {
+        Visit {
+            house: HOUSE_IDS[below(prng, HOUSE_IDS.len() as u32) as usize],
+            reached_plaza: false,
+            frames_left: VISIT_FRAMES_MAX,
+            taps_left: None,
+            done: false,
+        }
+    }
+
+    /// The stick toward the plaza, then the door. Gets off a vehicle on
+    /// the way: she can't ride in.
+    fn stick(&mut self, world: &World) -> Input {
+        let position = world.player.position;
+        if surface_chord_mu(position, Vec3::UP) < 1_500 {
+            self.reached_plaza = true;
+        }
+        let target = if self.reached_plaza {
+            self.house.door()
+        } else {
+            Vec3::UP
+        };
+        if surface_chord_mu(position, target) < 300 {
+            return Input::IDLE;
+        }
+        let direction = toward(position, target);
+        let right = world.player.forward.cross(position).normalize();
+        let one = i64::from(babygame_core::constants::ONE);
+        let axis = |v: i64| (v * 100 / one) as i32;
+        Input::clamped(
+            axis(direction.dot(right) / one),
+            axis(-direction.dot(world.player.forward) / one),
+            0,
+            false,
+            world.player.riding && world.player.grounded,
+        )
+    }
+
+    /// The village command to send after this frame, if any.
+    fn next(&mut self, prng: &mut Prng, world: &World) -> Option<VillageCommand> {
+        match self.taps_left {
+            None => {
+                self.frames_left -= 1;
+                if self.frames_left == 0 || world.inside.is_some() {
+                    self.done = true;
+                    return None;
+                }
+                if world.door_in_reach() == Some(self.house)
+                    && surface_chord_mu(world.player.position, self.house.door())
+                        <= i64::from(DOOR_RANGE_MU)
+                {
+                    self.taps_left = Some(prng.range_inclusive(1, VISIT_TAPS_MAX));
+                    return Some(VillageCommand::Enter { house: self.house });
+                }
+                None
+            }
+            Some(0) => {
+                self.done = true;
+                Some(VillageCommand::Leave)
+            }
+            Some(left) => {
+                self.taps_left = Some(left - 1);
+                if prng.chance(1, 2) {
+                    return None;
+                }
+                Some(shop_command(prng, self.house))
+            }
+        }
+    }
+}
+
+/// A tap that makes sense in `house`, most of the time.
+fn shop_command(prng: &mut Prng, house: HouseId) -> VillageCommand {
+    let sold: Vec<ItemId> = babygame_core::gear::ITEMS
+        .iter()
+        .filter(|item| house.sells(item.kind))
+        .map(|item| item.id)
+        .collect();
+    let item = if prng.chance(9, 10) {
+        sold[below(prng, sold.len() as u32) as usize]
+    } else {
+        ItemId(below(prng, ITEMS_COUNT as u32 + 2) as u8)
+    };
+    let slot = below(prng, HOME_SLOTS as u32 + 1) as u8;
+    match (house, below(prng, 4)) {
+        (_, 0) => VillageCommand::Buy { item },
+        (HouseId::PetShop, _) => VillageCommand::BuyTreats,
+        (HouseId::Garage, 1) => VillageCommand::Upgrade { item },
+        (HouseId::Garage, _) => VillageCommand::Paint {
+            item,
+            paint: below(prng, PAINTS_COUNT as u32 + 1) as u8,
+        },
+        (HouseId::Home, 1) => VillageCommand::Place { item, slot },
+        (HouseId::Home, 2) => VillageCommand::Rotate { slot },
+        (HouseId::Home, _) => VillageCommand::Remove { slot },
+        (HouseId::Boutique, _) => VillageCommand::Buy { item },
+    }
+}
+
+/// Any village command, wherever she is.
+fn random_village_command(prng: &mut Prng) -> VillageCommand {
+    let house = HOUSE_IDS[below(prng, HOUSE_IDS.len() as u32) as usize];
+    match below(prng, 3) {
+        0 => VillageCommand::Enter { house },
+        1 => VillageCommand::Leave,
+        _ => shop_command(prng, house),
+    }
+}
+
+fn check_village_command(
+    before: &World,
+    after: &World,
+    command: VillageCommand,
+    result: Result<VillageOutcome, VillageError>,
+) {
+    assert!(after.check().is_ok());
+    assert_eq!(after.player, before.player, "a shop moved her");
+    assert_eq!(
+        after.quests.quests().count(),
+        before.quests.quests().count()
+    );
+    let price = |item: ItemId| item.item().map(|item| item.price_coins);
+    let outcome = match result {
+        Err(error) => {
+            assert_eq!(after, before, "a refused command changed the world");
+            match (error, command) {
+                (VillageError::Outside, _) => assert!(before.inside.is_none()),
+                (VillageError::AlreadyInside, _) => assert!(before.inside.is_some()),
+                (VillageError::TooFar, VillageCommand::Enter { house }) => assert!(
+                    surface_chord_mu(before.player.position, house.door())
+                        > i64::from(DOOR_RANGE_MU)
+                ),
+                (VillageError::Riding, _) => assert!(before.player.riding),
+                (VillageError::InTheAir, _) => assert!(!before.player.grounded),
+                (VillageError::AlreadyOwned, VillageCommand::Buy { item }) => {
+                    assert!(before.gear.owns(item))
+                }
+                (VillageError::NotEnoughCoins, VillageCommand::Buy { item }) => {
+                    assert!(before.quests.coins < price(item).expect("exists"))
+                }
+                (VillageError::NotEnoughCoins, VillageCommand::BuyTreats) => {
+                    assert!(before.quests.coins < TREAT_PACK_PRICE_COINS)
+                }
+                (VillageError::NotEnoughCoins, VillageCommand::Paint { .. }) => {
+                    assert!(before.quests.coins < PAINT_PRICE_COINS)
+                }
+                (VillageError::TreatsFull, _) => {
+                    assert!(before.gear.treats > TREATS_MAX - TREATS_PER_PACK)
+                }
+                (VillageError::EmptySlot, _) => {}
+                (
+                    VillageError::UnknownItem
+                    | VillageError::WrongHouse
+                    | VillageError::NotOwned
+                    | VillageError::NotEnoughCoins
+                    | VillageError::UnknownPaint
+                    | VillageError::SamePaint
+                    | VillageError::FullyUpgraded
+                    | VillageError::UnknownSlot,
+                    _,
+                ) => {}
+                other => panic!("unexpected refusal: {other:?}"),
+            }
+            return;
+        }
+        Ok(outcome) => outcome,
+    };
+    let spent = before.quests.coins - after.quests.coins;
+    match (command, outcome) {
+        (VillageCommand::Enter { house }, VillageOutcome::Entered) => {
+            assert_eq!(after.inside, Some(house))
+        }
+        (VillageCommand::Leave, VillageOutcome::Left) => assert_eq!(after.inside, None),
+        (VillageCommand::Buy { item }, VillageOutcome::Bought { price_coins }) => {
+            assert!(!before.gear.owns(item) && after.gear.owns(item));
+            assert_eq!(Some(price_coins), price(item));
+            assert_eq!(spent, price_coins);
+            assert!(after
+                .inside
+                .expect("inside")
+                .sells(item.item().expect("exists").kind));
+        }
+        (VillageCommand::BuyTreats, VillageOutcome::Bought { price_coins }) => {
+            assert_eq!(after.gear.treats, before.gear.treats + TREATS_PER_PACK);
+            assert_eq!(spent, price_coins);
+        }
+        (VillageCommand::Paint { item, paint }, VillageOutcome::Painted { price_coins }) => {
+            assert_eq!(after.gear.custom(item).paint, paint);
+            assert_eq!(spent, price_coins);
+        }
+        (VillageCommand::Upgrade { item }, VillageOutcome::Upgraded { price_coins }) => {
+            assert_eq!(
+                after.gear.custom(item).level,
+                before.gear.custom(item).level + 1
+            );
+            assert_eq!(spent, price_coins);
+        }
+        (VillageCommand::Place { item, slot }, VillageOutcome::Placed) => {
+            assert_eq!(after.home.slot_of(item), Some(usize::from(slot)));
+            assert_eq!(spent, 0);
+        }
+        (VillageCommand::Remove { slot }, VillageOutcome::Removed) => {
+            assert!(after.home.slots[usize::from(slot)].is_none());
+        }
+        (VillageCommand::Rotate { slot }, VillageOutcome::Rotated) => {
+            let turns =
+                |world: &World| world.home.slots[usize::from(slot)].expect("there").rotation;
+            assert_eq!(turns(after), (turns(before) + 1) % 4);
+        }
+        mismatch => panic!("outcome does not match its command: {mismatch:?}"),
+    }
+}
+
+/// How much of the village the simulation reached, so a change that makes
+/// the visits silently fail shows up.
+#[test]
+fn visits_reach_every_shop() {
+    let mut entered = [false; 4];
+    let mut bought = 0;
+    for seed in 1..=16u64 {
+        let mut prng = Prng::new(seed);
+        let mut world = World::new(seed);
+        world.quests.coins = 10_000;
+        for house in HOUSE_IDS {
+            let mut visit = Visit {
+                house,
+                ..Visit::new(&mut prng)
+            };
+            for _ in 0..VISIT_FRAMES_MAX * 2 {
+                if visit.done {
+                    break;
+                }
+                if visit.taps_left.is_none() {
+                    world.tick(visit.stick(&world));
+                }
+                if let Some(command) = visit.next(&mut prng, &world) {
+                    if let (Ok(VillageOutcome::Entered), Some(index)) = (
+                        world.apply_village(command),
+                        HOUSE_IDS.iter().position(|h| *h == house),
+                    ) {
+                        entered[index] = true;
+                    }
+                }
+            }
+            bought = world.gear.owned.count_ones();
+        }
+    }
+    assert_eq!(entered, [true; 4], "some house was never entered");
+    assert!(bought > 0, "nothing was ever bought");
 }

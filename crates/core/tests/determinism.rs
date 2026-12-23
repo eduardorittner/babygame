@@ -10,27 +10,38 @@
 
 mod support;
 
-use babygame_core::gear::{item_by_key, ITEMS};
-use babygame_core::{Driver, GearCommand, Input, ItemKind, Prng, World};
+use babygame_core::constants::{DOOR_RANGE_MU, TICKS_PER_SECOND};
+use babygame_core::gear::{item_by_key, toward, ItemId, ITEMS, OWNED_ALL};
+use babygame_core::world::surface_chord_mu;
+use babygame_core::{
+    Driver, GearCommand, HouseId, Input, ItemKind, Prng, Vec3, VillageCommand, World,
+};
 use support::{Faults, SimClock, SimEntropy, SimInput, SimStorage};
 
 const GOLDEN_SEED: u64 = 20_261_221;
 /// Ten minutes of play at 60 ticks per second.
 const GOLDEN_TICKS: u32 = 36_000;
 
-// Changed with items and vehicles (save format v5). The world hash is the
-// hash of the save bytes, and a save now ends with 52 bytes of gear. The
-// run itself did not change: it walks the same 1_769_640 mu, and the same
-// world written in the version 4 layout hashes to 0xc4b6_3a44_caef_5375,
-// the value before this change. The driver hash also changed because the
-// simulated player now presses "mount" now and then, which shifts every
-// later draw of its PRNG.
-const GOLDEN_WORLD_HASH: u64 = 0xe28f_c912_9081_c95b;
+// Changed with the village (save format v6). The world hash is the hash
+// of the save bytes, and a save now stores 64-bit item ownership and a
+// village section, and a new game no longer owns every item.
+// - golden_world: the run did not change. It walks the same 1_769_640 mu,
+//   never comes within 25 m of a house, and the same world written in the
+//   version 5 layout (with the 14 items it used to own) hashes to
+//   0xe28f_c912_9081_c95b, the value before this change.
+// - golden_driver: the simulated player walks randomly for 15 minutes and
+//   now bumps into a house. With the walls switched off, the version 5
+//   layout reproduces the old 0xd5ba_fc51_9cf9_1953 exactly.
+// - golden_ride: same distance ridden (970_916 mu), same 132 mounts and 44
+//   summons; the script now also brings a cat along, which is in the hash.
+const GOLDEN_WORLD_HASH: u64 = 0xb26d_7f62_a0c1_1d1a;
 const GOLDEN_WORLD_WALKED_MU: u64 = 1_769_640;
-const GOLDEN_DRIVER_HASH: u64 = 0xd5ba_fc51_9cf9_1953;
+const GOLDEN_DRIVER_HASH: u64 = 0x2b3b_60e3_32da_2f64;
 // Ten minutes of riding all three vehicles: see `golden_ride`.
-const GOLDEN_RIDE_HASH: u64 = 0xa21c_62f2_18c4_8034;
+const GOLDEN_RIDE_HASH: u64 = 0xe27c_0f45_f685_dfd2;
 const GOLDEN_RIDE_RIDDEN_MU: u64 = 970_916;
+// A day in the village: see `golden_village`.
+const GOLDEN_VILLAGE_HASH: u64 = 0xb8e1_fa95_429e_d718;
 
 /// Inputs straight from a PRNG, held for 20 ticks each.
 fn scripted_run(seed: u64, ticks: u32, world: World) -> World {
@@ -77,11 +88,15 @@ fn golden_ride() {
         .map(|item| item.id)
         .collect();
     let mut world = World::new(GOLDEN_SEED);
+    // Everything is hers, and the cat comes along for the ride.
+    world.gear.owned = OWNED_ALL;
+    world.gear.pet_happiness = [60; 3];
+    world.gear.outfit = Some(id("vestido_gotico"));
     world
-        .apply_gear(GearCommand::Wear {
-            item: item_by_key("vestido_gotico").expect("in the catalog").id,
+        .apply_gear(GearCommand::CallPet {
+            item: id("gatinho"),
         })
-        .expect("worn");
+        .expect("called");
     let mut prng = Prng::new(GOLDEN_SEED ^ 0x0b1c);
     let mut input = Input::IDLE;
     let (mut mounts, mut summons) = (0, 0);
@@ -118,6 +133,162 @@ fn golden_ride() {
     assert!(mounts > 10 && summons > 3, "the script barely rode");
     assert_eq!(world.state_hash(), GOLDEN_RIDE_HASH);
     assert_eq!(world.distance_ridden_mu, GOLDEN_RIDE_RIDDEN_MU);
+}
+
+fn id(key: &str) -> ItemId {
+    item_by_key(key).expect("in the catalog").id
+}
+
+/// The stick that walks her straight toward `target`, as a player would.
+fn stick_toward(world: &World, target: Vec3) -> Input {
+    let player = &world.player;
+    let direction = toward(player.position, target);
+    let right = player.forward.cross(player.position).normalize();
+    let one = i64::from(babygame_core::constants::ONE);
+    let axis = |v: i64| (v * 100 / one) as i32;
+    Input::clamped(
+        axis(direction.dot(right) / one),
+        axis(-direction.dot(player.forward) / one),
+        0,
+        false,
+        false,
+    )
+}
+
+fn walk_to(world: &mut World, target: Vec3, close_mu: i64) {
+    for _ in 0..TICKS_PER_SECOND * 120 {
+        if surface_chord_mu(world.player.position, target) <= close_mu {
+            return;
+        }
+        world.tick(stick_toward(world, target));
+    }
+    panic!("never got there");
+}
+
+/// A day in the village: she walks to each house by way of the plaza,
+/// goes in, shops, decorates and changes clothes, and the dog she buys
+/// follows her to the next house.
+#[test]
+fn golden_village() {
+    let mut world = World::new(GOLDEN_SEED);
+    world.quests.coins = 3_000;
+    let visits: [(HouseId, &[VillageCommand]); 4] = [
+        (
+            HouseId::Boutique,
+            &[
+                VillageCommand::Buy {
+                    item: id("vestido_gotico"),
+                },
+                VillageCommand::Buy {
+                    item: id("mochila_morcego"),
+                },
+            ],
+        ),
+        (
+            HouseId::PetShop,
+            &[
+                VillageCommand::Buy {
+                    item: id("cachorrinho"),
+                },
+                VillageCommand::Buy {
+                    item: id("capinha_pet"),
+                },
+                VillageCommand::BuyTreats,
+            ],
+        ),
+        (
+            HouseId::Garage,
+            &[
+                VillageCommand::Buy {
+                    item: id("patinete"),
+                },
+                VillageCommand::Paint {
+                    item: id("patinete"),
+                    paint: 4,
+                },
+                VillageCommand::Upgrade {
+                    item: id("patinete"),
+                },
+            ],
+        ),
+        (
+            HouseId::Home,
+            &[
+                VillageCommand::Buy {
+                    item: id("sofa_coracao"),
+                },
+                VillageCommand::Buy {
+                    item: id("plantinha"),
+                },
+                VillageCommand::Place {
+                    item: id("sofa_coracao"),
+                    slot: 1,
+                },
+                VillageCommand::Place {
+                    item: id("plantinha"),
+                    slot: 6,
+                },
+                VillageCommand::Rotate { slot: 6 },
+            ],
+        ),
+    ];
+    for (house, commands) in visits {
+        walk_to(&mut world, Vec3::UP, 1_000);
+        walk_to(&mut world, house.door(), i64::from(DOOR_RANGE_MU) / 2);
+        world
+            .apply_village(VillageCommand::Enter { house })
+            .expect("entered");
+        for &command in commands {
+            world.apply_village(command).expect("applied");
+        }
+        for _ in 0..TICKS_PER_SECOND * 5 {
+            world.tick(Input::IDLE);
+        }
+        if house == HouseId::Home {
+            for key in ["vestido_gotico", "mochila_morcego"] {
+                world
+                    .apply_gear(GearCommand::Wear { item: id(key) })
+                    .expect("worn");
+            }
+        }
+        world.apply_village(VillageCommand::Leave).expect("left");
+        if house == HouseId::PetShop {
+            for command in [
+                GearCommand::CallPet {
+                    item: id("cachorrinho"),
+                },
+                GearCommand::Wear {
+                    item: id("capinha_pet"),
+                },
+                GearCommand::Feed,
+            ] {
+                world.apply_gear(command).expect("applied");
+            }
+        }
+    }
+    // And a ride around the planet on the upgraded black scooter.
+    world
+        .apply_gear(GearCommand::Summon {
+            item: id("patinete"),
+        })
+        .expect("summoned");
+    world.tick(Input {
+        mount: true,
+        ..Input::IDLE
+    });
+    world = scripted_run(GOLDEN_SEED, TICKS_PER_SECOND * 60, world);
+    println!(
+        "village hash {:#018x}, tick {}, coins {}, ridden {} mu",
+        world.state_hash(),
+        world.tick,
+        world.quests.coins,
+        world.distance_ridden_mu,
+    );
+    assert_eq!(
+        world.quests.coins,
+        3_000 - 120 - 50 - 200 - 45 - 15 - 120 - 40 - 100 - 100 - 25
+    );
+    assert_eq!(world.state_hash(), GOLDEN_VILLAGE_HASH);
 }
 
 #[test]

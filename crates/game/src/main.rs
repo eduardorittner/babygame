@@ -42,8 +42,10 @@ async fn main() {
     let mut animation = render::Animation::default();
     let mut driver = Driver::boot(&mut storage, &mut entropy);
     let mut quest_menu = quests::QuestMenu::new(&driver);
-    let mut inventory_menu = inventory::InventoryMenu::new(&driver);
+    let mut inventory_menu = inventory::InventoryMenu::new();
+    inventory_menu.send_thumbnails(&render::thumbnails(&scene));
     loop {
+        let coins = driver.world().quests.coins;
         quest_menu.update(&mut driver, &mut storage);
         if inventory_menu.update(&mut driver, &mut storage).mount {
             input.request_mount();
@@ -56,7 +58,11 @@ async fn main() {
         } else {
             driver.frame(&mut clock, &mut input, &mut storage)
         };
-        inventory_menu.sync_mount_button(driver.world());
+        inventory_menu.sync(driver.world());
+        if driver.world().quests.coins != coins {
+            // Spent in a shop: the quest menu shows the coins too.
+            quest_menu.refresh(&driver);
+        }
         render::draw(&scene, &mut animation, &driver, &frame, &input);
         next_frame().await;
     }

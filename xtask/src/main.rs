@@ -12,6 +12,7 @@ mod character;
 mod items;
 mod json;
 mod sdf;
+mod village;
 
 use std::path::Path;
 use std::process::ExitCode;

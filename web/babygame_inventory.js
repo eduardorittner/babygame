@@ -1,13 +1,14 @@
-// The inventory menu (Inventário), for the Rust side in
-// crates/game/src/inventory.rs. Loads after babygame_quests.js and uses its
-// look and helpers (window.babygameUi); its button sits in the same HUD,
-// next to the quest button.
+// The inventory menu (Inventário) and the village's house panels, for the
+// Rust side in crates/game/src/inventory.rs. Loads after
+// babygame_quests.js and uses its look and helpers (window.babygameUi);
+// its button sits in the same HUD, next to the quest button.
 //
-// Like the quest menu, it holds no state of its own: Rust sends the gear
-// as JSON after every change (show) and the mount button's state when it
-// changes (showMount), and polls the taps queued here (poll).
+// Like the quest menu, it holds no state of its own: Rust sends the state
+// as JSON whenever it changes (show), the mount button's state (showMount),
+// and once, every item's picture (thumbnail); it polls the taps queued
+// here (poll). Prices, rules and refusals all come from the Rust side.
 //
-// Actions are two bytes: op u8 | item id u8.
+// Actions are three bytes: op u8 | a u8 | b u8 (see inventory.rs).
 "use strict";
 
 (function () {
@@ -16,47 +17,106 @@
   const OP_SUMMON = 3;
   const OP_PUT_AWAY = 4;
   const OP_MOUNT = 5;
+  const OP_CALL_PET = 6;
+  const OP_SEND_PET_HOME = 7;
+  const OP_FEED = 8;
+  const OP_ENTER = 9;
+  const OP_LEAVE = 10;
+  const OP_BUY = 11;
+  const OP_BUY_TREATS = 12;
+  const OP_PAINT = 13;
+  const OP_UPGRADE = 14;
+  const OP_PLACE = 15;
+  const OP_REMOVE = 16;
+  const OP_ROTATE = 17;
 
   const MOUNT_HIDDEN = 0;
-  const MOUNT_CAN = 1;
   const MOUNT_RIDING = 2;
 
-  // Names and blurbs, by the item's key in the core's catalog
-  // (crates/core/src/gear.rs). The game's voice: cute, informal, "baby".
-  const ITEMS = {
-    vestido_morango: { icon: "🍓", name: "Vestidinho de Morango", blurb: "Rosa com bolinhas brancas e um laço vermelhinho." },
-    tutu_bailarina: { icon: "🩰", name: "Tutu de Bailarina", blurb: "Fofinho, rodado e cheio de babados." },
-    quimono_zen: { icon: "🍵", name: "Quimono Zen", blurb: "Preto, calminho, com faixa verde-sálvia. Respira, baby." },
-    tunica_lua: { icon: "🌑", name: "Túnica Lua Nova", blurb: "Preta com um círculo zen no peito, pra meditar no planetinha." },
-    jaqueta_rock: { icon: "🎸", name: "Jaqueta Rock Rosa", blurb: "Couro preto, spikes rosa e saia xadrez. Metal, baby!" },
-    vestido_gotico: { icon: "🖤", name: "Vestido Gótico Chiclete", blurb: "Preto com babados rosa-choque e choker de spikes." },
-    bolsa_coracao: { icon: "👛", name: "Bolsinha de Coração", blurb: "Cabe um batom e muito amor." },
-    pelucia_coelhinha: { icon: "🐰", name: "Pelúcia de Coelhinha", blurb: "Pra abraçar o dia todo." },
-    mochila_morcego: { icon: "🦇", name: "Mochilinha de Morcego", blurb: "Com asinhas rosa. Gótica e fofa." },
-    oculos_coracao: { icon: "💗", name: "Óculos de Coração", blurb: "Pra ver tudo cor-de-rosa." },
-    sombrinha_renda: { icon: "☂️", name: "Sombrinha de Renda", blurb: "Nenhum solzinho vai te pegar." },
-    bicicleta: { icon: "🚲", name: "Bicicleta com Cestinha", blurb: "Rapidinha e dá pulinho! Tem flores na cestinha." },
-    patinete: { icon: "🛴", name: "Patinete Lilás", blurb: "Faz curvas fechadinhas e também dá pulinho." },
-    carrinho_rosa: { icon: "🚗", name: "Carrinho Rosa", blurb: "O mais rápido de todos! Mas não pula." },
+  // Names, by the item's key in the core's catalog (crates/core/src/gear.rs).
+  // The pictures come from the game itself.
+  const NAMES = {
+    vestido_morango: "Vestidinho de Morango",
+    tutu_bailarina: "Tutu de Bailarina",
+    quimono_zen: "Quimono Zen",
+    tunica_lua: "Túnica Lua Nova",
+    jaqueta_rock: "Jaqueta Rock Rosa",
+    vestido_gotico: "Vestido Gótico Chiclete",
+    bolsa_coracao: "Bolsinha de Coração",
+    pelucia_coelhinha: "Pelúcia de Coelhinha",
+    mochila_morcego: "Mochilinha de Morcego",
+    oculos_coracao: "Óculos de Coração",
+    sombrinha_renda: "Sombrinha de Renda",
+    bicicleta: "Bicicleta com Cestinha",
+    patinete: "Patinete Lilás",
+    carrinho_rosa: "Carrinho Rosa",
+    cama_nuvem: "Cama de Nuvem",
+    sofa_coracao: "Sofá de Coração",
+    mesinha_cha: "Mesinha de Chá",
+    luminaria_lua: "Luminária de Lua",
+    plantinha: "Plantinha",
+    tapete_redondo: "Tapete Redondinho",
+    estante_livros: "Estante de Livros",
+    penteadeira: "Penteadeira",
+    gatinho: "Gatinho",
+    cachorrinho: "Cachorrinho",
+    coelhinho: "Coelhinho",
+    coleira_coracao: "Coleira de Coração",
+    lacinho_pet: "Lacinho",
+    capinha_pet: "Capinha de Bolinhas",
+    chapeuzinho_pet: "Chapeuzinho de Festa",
+  };
+
+  const PAINT_NAMES = {
+    original: ["Original", "linear-gradient(135deg, #fff 0 45%, #ff8fb5 55%)"],
+    rosa_choque: ["Rosa-choque", "#fa3a8f"],
+    lilas: ["Lilás", "#c29ef9"],
+    menta: ["Menta", "#8eebc7"],
+    preto: ["Preto", "#222026"],
+    azul_bebe: ["Azul-bebê", "#9eccff"],
+  };
+
+  const HOUSES = {
+    casa: { title: "Minha Casinha", door: "Entrar em casa" },
+    boutique: { title: "Boutique", door: "Entrar na Boutique" },
+    garagem: { title: "Garagem", door: "Entrar na Garagem" },
+    pet_shop: { title: "Pet Shop", door: "Entrar no Pet Shop" },
   };
 
   const TABS = [
-    { kind: "outfit", label: "Roupinhas" },
-    { kind: "accessory", label: "Acessórios" },
-    { kind: "vehicle", label: "Veículos" },
+    { kinds: ["outfit"], label: "Roupinhas" },
+    { kinds: ["accessory"], label: "Acessórios" },
+    { kinds: ["vehicle"], label: "Veículos" },
+    { kinds: ["pet", "pet_accessory"], label: "Bichinhos" },
   ];
 
   const decoder = new TextDecoder();
   const queue = [];
+  // Item id -> data URL of its picture.
+  const pictures = {};
 
   // What Rust last sent.
-  let state = { items: [], riding: false };
+  let state = { items: [], home: [], paints: [], coins: 0, riding: false, inside: null, door: null };
   let mountState = MOUNT_HIDDEN;
   let isOpenNow = false;
-  let tab = "outfit";
+  let tab = 0;
+  // At home: the furniture spot being decorated.
+  let chosenSlot = null;
 
-  function about(item) {
-    return ITEMS[item.key] || { icon: "✨", name: item.key, blurb: "" };
+  function send(op, a, b) {
+    queue.push(new Uint8Array([op, a || 0, b || 0]));
+  }
+
+  function nameOf(item) {
+    return NAMES[item.key] || item.key;
+  }
+
+  function itemById(id) {
+    return state.items.find((item) => item.id === id);
+  }
+
+  function coinsText(amount) {
+    return `${amount} ${amount === 1 ? "coelhinha" : "coelhinhas"}`;
   }
 
   function mount() {
@@ -65,6 +125,37 @@
       return;
     }
     const { element, sparkles } = ui;
+
+    function picture(item) {
+      const url = pictures[item.id];
+      return url
+        ? element("img", { class: "i-picture", src: url, alt: "" })
+        : element("span", { class: "i-picture", "aria-hidden": "true" });
+    }
+
+    function button(label, style, op, a, b, enabled) {
+      const node = element("button", {
+        class: `${style} i-action`,
+        type: "button",
+        text: label,
+        onclick: () => send(op, a, b),
+      });
+      if (enabled === false) {
+        node.disabled = true;
+      }
+      return node;
+    }
+
+    // A card: the item's picture, its name, and whatever goes below.
+    function card(item, below, out) {
+      return element("li", { class: "i-card q-paper q-taped" + (out ? " i-out" : "") }, [
+        picture(item),
+        element("span", { class: "i-name", text: nameOf(item) }),
+        ...below,
+      ]);
+    }
+
+    // ------------------------------------------------------- the bag
 
     const openButton = element(
       "button",
@@ -76,14 +167,14 @@
     );
     ui.hud.insertBefore(openButton, ui.openButton);
 
-    const tabButtons = TABS.map((t) =>
+    const tabButtons = TABS.map((t, index) =>
       element("button", {
         class: "i-tab",
         type: "button",
         role: "tab",
         text: t.label,
         onclick: () => {
-          tab = t.kind;
+          tab = index;
           render();
         },
       })
@@ -111,12 +202,48 @@
     );
     const backdrop = element("div", { class: "q-backdrop", onclick: () => setOpen(false) });
 
+    // ------------------------------------------- buttons over the game
+
     const mountButton = element("button", {
       class: "i-mount",
       type: "button",
       hidden: "",
-      onclick: () => queue.push(new Uint8Array([OP_MOUNT, 0])),
+      onclick: () => send(OP_MOUNT),
     });
+    const doorButton = element("button", {
+      class: "i-mount i-door",
+      type: "button",
+      hidden: "",
+      onclick: () => {
+        const code = Object.keys(HOUSES).indexOf(state.door) + 1;
+        if (code > 0) {
+          send(OP_ENTER, code);
+        }
+      },
+    });
+
+    // ------------------------------------------------ a house's panel
+
+    const houseTitle = element("h2", { id: "h-heading", class: "q-paper" });
+    const houseCoins = element("span", { class: "h-coins q-paper" });
+    const houseView = element("div", { class: "q-view h-view" });
+    const housePanel = element(
+      "section",
+      { class: "q-panel q-wood h-panel", role: "dialog", "aria-labelledby": "h-heading" },
+      [
+        element("header", { class: "q-header" }, [
+          houseTitle,
+          houseCoins,
+          element("button", {
+            class: "q-secondary h-leave",
+            type: "button",
+            text: "Sair",
+            onclick: () => send(OP_LEAVE),
+          }),
+        ]),
+        houseView,
+      ]
+    );
 
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape" && isOpenNow) {
@@ -124,7 +251,7 @@
       }
     });
 
-    document.body.append(backdrop, panel, mountButton);
+    document.body.append(backdrop, panel, housePanel, mountButton, doorButton);
 
     function setOpen(open) {
       isOpenNow = open;
@@ -138,35 +265,65 @@
       render();
     }
 
+    function petOut() {
+      return state.items.find((item) => item.kind === "pet" && item.out);
+    }
+
     function vehicleOut() {
       return state.items.find((item) => item.kind === "vehicle" && item.out);
     }
 
-    // The button on an item's card: what tapping it does now.
-    function action(item) {
-      if (item.kind !== "vehicle") {
+    // What tapping an item in the bag does now.
+    function bagAction(item) {
+      if (item.kind === "outfit") {
+        return state.inside === "casa"
+          ? item.out
+            ? button("Tirar", "q-secondary", OP_TAKE_OFF, item.id)
+            : button("Usar", "q-primary", OP_WEAR, item.id)
+          : button(item.out ? "Vestindo" : "Usar", "q-secondary", 0, 0, 0, false);
+      }
+      if (item.kind === "accessory" || item.kind === "pet_accessory") {
         return item.out
-          ? { label: "Tirar", op: OP_TAKE_OFF, style: "q-secondary" }
-          : { label: "Usar", op: OP_WEAR, style: "q-primary" };
+          ? button("Tirar", "q-secondary", OP_TAKE_OFF, item.id)
+          : button("Usar", "q-primary", OP_WEAR, item.id);
+      }
+      if (item.kind === "pet") {
+        return item.out
+          ? button("Mandar pra casa", "q-secondary", OP_SEND_PET_HOME)
+          : button("Chamar", "q-primary", OP_CALL_PET, item.id, 0, state.inside === null);
       }
       if (item.out && state.riding) {
-        return { label: "Pilotando!", op: null, style: "q-secondary" };
+        return button("Pilotando!", "q-secondary", 0, 0, 0, false);
       }
       if (item.out) {
-        return { label: "Guardar", op: OP_PUT_AWAY, style: "q-secondary" };
+        return button("Guardar", "q-secondary", OP_PUT_AWAY);
       }
-      if (state.riding) {
-        return { label: "Chamar", op: null, style: "q-primary" };
-      }
-      return { label: "Chamar", op: OP_SUMMON, style: "q-primary" };
+      return button("Chamar", "q-primary", OP_SUMMON, item.id, 0, !state.riding && state.inside === null);
+    }
+
+    function happiness(item) {
+      const full = Math.round((item.happiness / state.happiness_max) * 5);
+      return element("span", {
+        class: "h-happy",
+        "aria-label": `Felicidade ${item.happiness} de ${state.happiness_max}`,
+        text: "♥".repeat(full) + "♡".repeat(5 - full),
+      });
     }
 
     function hintText() {
-      if (tab === "outfit") {
-        return "Uma roupinha de cada vez. Toca em Usar pra trocar!";
+      const kinds = TABS[tab].kinds;
+      if (kinds.includes("outfit")) {
+        return state.inside === "casa"
+          ? "Uma roupinha de cada vez. Toca em Usar pra trocar!"
+          : "Roupinha só se troca no guarda-roupa de casa.";
       }
-      if (tab === "accessory") {
+      if (kinds.includes("accessory")) {
         return "Escolhe um acessório pra combinar.";
+      }
+      if (kinds.includes("pet")) {
+        return petOut()
+          ? `Petiscos: ${state.treats}. Dá um petisco pra deixar seu bichinho feliz!`
+          : "Chama um bichinho pra passear com você!";
       }
       if (state.riding) {
         return "Você tá pilotando! Desce primeiro pra trocar de veículo.";
@@ -176,52 +333,224 @@
         : "Chama um veículo: ele aparece na sua frente, e aí é só subir!";
     }
 
-    function render() {
-      panel.classList.toggle("q-visible", isOpenNow);
-      backdrop.classList.toggle("q-visible", isOpenNow);
-      document.body.classList.toggle("q-open-inventory", isOpenNow);
-      mountButton.hidden = mountState === MOUNT_HIDDEN;
-      const vehicle = vehicleOut();
-      const icon = vehicle ? about(vehicle).icon : "";
-      mountButton.textContent = mountState === MOUNT_RIDING ? `Descer ${icon}` : `Subir! ${icon}`;
-      mountButton.classList.toggle("i-mount-off", mountState === MOUNT_RIDING);
-      if (!isOpenNow) {
-        return;
-      }
+    function renderBag() {
       TABS.forEach((t, index) => {
-        const chosen = t.kind === tab;
+        const chosen = index === tab;
         tabButtons[index].classList.toggle("i-tab-chosen", chosen);
         tabButtons[index].setAttribute("aria-selected", String(chosen));
       });
       hint.textContent = hintText();
+      const owned = state.items.filter((item) => TABS[tab].kinds.includes(item.kind) && item.owned);
       grid.replaceChildren(
-        ...state.items
-          .filter((item) => item.kind === tab && item.owned)
-          .map((item) => {
-            const { icon, name, blurb } = about(item);
-            const next = action(item);
-            const button = element("button", {
-              class: `${next.style} i-action`,
-              type: "button",
-              text: next.label,
-              "aria-label": `${next.label}: ${name}`,
-              onclick: () => {
-                if (next.op !== null) {
-                  queue.push(new Uint8Array([next.op, item.id]));
-                }
-              },
-            });
-            if (next.op === null) {
-              button.disabled = true;
+        ...owned.map((item) => {
+          const below = [bagAction(item)];
+          if (item.kind === "pet") {
+            below.unshift(happiness(item));
+            if (item.out) {
+              below.push(button("Dar petisco", "q-primary", OP_FEED, 0, 0, state.treats > 0));
             }
-            return element("li", { class: "i-card q-paper q-taped" + (item.out ? " i-out" : "") }, [
-              element("span", { class: "i-icon", "aria-hidden": "true", text: icon }),
-              element("span", { class: "i-name", text: name }),
-              element("span", { class: "i-blurb", text: blurb }),
-              button,
-            ]);
-          })
+          }
+          return card(item, below, item.out);
+        })
       );
+      if (owned.length === 0) {
+        grid.append(element("li", { class: "i-empty q-paper", text: "Nada aqui ainda. Tem nas lojinhas da vila!" }));
+      }
+    }
+
+    // ------------------------------------------------- house contents
+
+    function section(title, children) {
+      return element("section", { class: "h-section" }, [
+        element("h3", { class: "h-title q-paper", text: title }),
+        ...children,
+      ]);
+    }
+
+    function cardGrid(cards) {
+      return element("ul", { class: "i-grid" }, cards);
+    }
+
+    // A shop card: buy it, or already hers.
+    function shopCard(item) {
+      const below = item.owned
+        ? [element("span", { class: "h-owned", text: "Já é sua ♥" })]
+        : [
+            element("span", { class: "h-price", text: coinsText(item.price) }),
+            button("Comprar", "q-primary", OP_BUY, item.id),
+          ];
+      return card(item, below, false);
+    }
+
+    function shop(kinds) {
+      return cardGrid(state.items.filter((item) => kinds.includes(item.kind)).map(shopCard));
+    }
+
+    function home() {
+      const slots = state.home.map((placed, slot) => {
+        const item = placed ? itemById(placed[0]) : null;
+        const chosen = slot === chosenSlot;
+        return element(
+          "button",
+          {
+            class: "h-slot q-paper" + (chosen ? " h-slot-chosen" : "") + (item ? " h-slot-full" : ""),
+            type: "button",
+            "aria-label": item ? `Cantinho ${slot + 1}: ${nameOf(item)}` : `Cantinho ${slot + 1}: vazio`,
+            onclick: () => {
+              chosenSlot = chosen ? null : slot;
+              render();
+            },
+          },
+          [item ? picture(item) : element("span", { class: "h-slot-empty", text: "+" })]
+        );
+      });
+      const decorate = [element("div", { class: "h-slots" }, slots)];
+      if (chosenSlot !== null) {
+        const placed = state.home[chosenSlot];
+        if (placed) {
+          decorate.push(
+            element("div", { class: "h-row" }, [
+              button("Girar ↻", "q-secondary", OP_ROTATE, chosenSlot),
+              button("Guardar", "q-secondary", OP_REMOVE, chosenSlot),
+            ])
+          );
+        }
+        const furniture = state.items.filter((item) => item.kind === "furniture" && item.owned);
+        decorate.push(
+          furniture.length === 0
+            ? element("p", { class: "i-hint q-paper", text: "Você ainda não tem móveis. Compra aqui embaixo!" })
+            : cardGrid(
+                furniture.map((item) =>
+                  card(item, [button("Colocar aqui", "q-primary", OP_PLACE, item.id, chosenSlot)], item.out)
+                )
+              )
+        );
+      } else {
+        decorate.push(element("p", { class: "i-hint q-paper", text: "Toca num cantinho pra decorar." }));
+      }
+      const outfits = state.items.filter((item) => item.kind === "outfit" && item.owned);
+      return [
+        section("Decorar", decorate),
+        section("Guarda-roupa", [
+          outfits.length === 0
+            ? element("p", { class: "i-hint q-paper", text: "Nenhuma roupinha ainda. Tem na Boutique!" })
+            : cardGrid(outfits.map((item) => card(item, [bagAction(item)], item.out))),
+        ]),
+        section("Loja de móveis", [shop(["furniture"])]),
+      ];
+    }
+
+    function garage() {
+      const cards = state.items
+        .filter((item) => item.kind === "vehicle")
+        .map((item) => {
+          if (!item.owned) {
+            return shopCard(item);
+          }
+          const swatches = state.paints.map((key, paint) => {
+            const [label, color] = PAINT_NAMES[key] || [key, "#fff"];
+            const node = element("button", {
+              class: "h-swatch" + (paint === item.paint ? " h-swatch-chosen" : ""),
+              type: "button",
+              style: `background: ${color}`,
+              "aria-label": `Pintar de ${label} (${coinsText(state.paint_price)})`,
+              title: label,
+              onclick: () => send(OP_PAINT, item.id, paint),
+            });
+            if (paint === item.paint) {
+              node.disabled = true;
+            }
+            return node;
+          });
+          const level = item.level;
+          const upgrade =
+            level < state.upgrade_prices.length
+              ? button(
+                  `Turbinar (${coinsText(state.upgrade_prices[level])})`,
+                  "q-primary",
+                  OP_UPGRADE,
+                  item.id
+                )
+              : button("Turbinado no máximo!", "q-secondary", 0, 0, 0, false);
+          return card(
+            item,
+            [
+              element("span", { class: "h-price", text: `Pintura: ${coinsText(state.paint_price)}` }),
+              element("div", { class: "h-swatches" }, swatches),
+              element("span", { class: "h-level", text: "⚡".repeat(level + 1) }),
+              upgrade,
+            ],
+            false
+          );
+        });
+      return [section("Veículos", [cardGrid(cards)])];
+    }
+
+    function petShop() {
+      const pet = petOut();
+      const treats = [
+        element("p", { class: "i-hint q-paper", text: `Você tem ${state.treats} petiscos.` }),
+        element("div", { class: "h-row" }, [
+          button(
+            `${state.treat_pack} petiscos (${coinsText(state.treat_pack_price)})`,
+            "q-primary",
+            OP_BUY_TREATS
+          ),
+          ...(pet ? [button(`Dar petisco pro ${nameOf(pet)}`, "q-secondary", OP_FEED, 0, 0, state.treats > 0)] : []),
+        ]),
+      ];
+      return [
+        section("Bichinhos", [shop(["pet"])]),
+        section("Acessórios pet", [shop(["pet_accessory"])]),
+        section("Petiscos", treats),
+      ];
+    }
+
+    function renderHouse() {
+      const house = HOUSES[state.inside];
+      houseTitle.textContent = house ? house.title : "";
+      houseCoins.textContent = `🐰 ${state.coins}`;
+      const contents =
+        state.inside === "casa"
+          ? home()
+          : state.inside === "boutique"
+            ? [section("Roupinhas", [shop(["outfit"])]), section("Acessórios", [shop(["accessory"])])]
+            : state.inside === "garagem"
+              ? garage()
+              : petShop();
+      const scroll = houseView.scrollTop;
+      houseView.replaceChildren(...contents);
+      houseView.scrollTop = scroll;
+    }
+
+    // ---------------------------------------------------------- render
+
+    function render() {
+      const inside = state.inside !== null;
+      if (inside && isOpenNow) {
+        isOpenNow = false;
+      }
+      if (!inside || state.inside !== "casa") {
+        chosenSlot = null;
+      }
+      panel.classList.toggle("q-visible", isOpenNow);
+      backdrop.classList.toggle("q-visible", isOpenNow);
+      housePanel.classList.toggle("q-visible", inside);
+      document.body.classList.toggle("q-open-inventory", isOpenNow);
+      document.body.classList.toggle("q-open-house", inside);
+      mountButton.hidden = mountState === MOUNT_HIDDEN;
+      mountButton.textContent = mountState === MOUNT_RIDING ? "Descer" : "Subir!";
+      mountButton.classList.toggle("i-mount-off", mountState === MOUNT_RIDING);
+      const house = HOUSES[state.door];
+      doorButton.hidden = !house;
+      doorButton.textContent = house ? house.door : "";
+      doorButton.classList.toggle("i-door-raised", !mountButton.hidden);
+      if (inside) {
+        renderHouse();
+      }
+      if (isOpenNow) {
+        renderBag();
+      }
     }
 
     function onFeedback(feedback) {
@@ -232,29 +561,44 @@
         ui.showToast(feedback.message);
         return;
       }
-      if (!feedback.saved) {
+      if (feedback.saved === false) {
         ui.showToast("Ops, não deu pra salvar nesse aparelho. Isso pode sumir quando o jogo fechar.");
         return;
       }
-      const item = state.items.find((i) => i.id === feedback.item);
-      const name = item ? about(item).name : "";
-      if (feedback.kind === "summoned") {
-        // Back to the game, where the vehicle is waiting in front of her.
+      const item = itemById(feedback.item);
+      const name = item ? nameOf(item) : "";
+      const messages = {
+        summoned: `${name} chegou! Toca em Subir, baby.`,
+        worn: "Arrasou no look, baby!",
+        pet_called: `${name} veio passear com você!`,
+        fed: "Nham! Seu bichinho amou o petisco.",
+        bought: item ? `${name} é sua! Tá no inventário.` : "Petiscos na bolsinha!",
+        painted: "Pintura novinha!",
+        upgraded: "Turbinado! Agora vai mais rápido.",
+        placed: "Ficou lindo aqui!",
+      };
+      if (feedback.kind === "summoned" || feedback.kind === "pet_called") {
+        // Back to the game, where it is waiting by her.
         setOpen(false);
-        ui.showToast(`${name} chegou! Toca em Subir, baby.`);
-      } else if (feedback.kind === "worn") {
-        ui.showToast("Arrasou no look, baby!");
+      }
+      if (messages[feedback.kind]) {
+        ui.showToast(messages[feedback.kind]);
       }
     }
 
     ui.inventory = {
       show(json) {
-        state = JSON.parse(json);
+        const message = JSON.parse(json);
+        state = message.state;
         render();
-        onFeedback(state.feedback);
+        onFeedback(message.feedback);
       },
       showMount(next) {
         mountState = next;
+        render();
+      },
+      picture(id, url) {
+        pictures[id] = url;
         render();
       },
     };
@@ -267,6 +611,7 @@
   // latest and hand it over once the menu exists.
   let pendingJson = null;
   let pendingMount = null;
+  const pendingPictures = [];
 
   function show(pointer, length) {
     const json = decoder.decode(new Uint8Array(wasm_memory.buffer, pointer, length));
@@ -287,6 +632,21 @@
     }
   }
 
+  function thumbnail(id, pointer, length, width, height) {
+    const pixels = new Uint8ClampedArray(wasm_memory.buffer, pointer, length).slice();
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    canvas.getContext("2d").putImageData(new ImageData(pixels, width, height), 0, 0);
+    const url = canvas.toDataURL("image/png");
+    const ui = window.babygameUi;
+    if (ui && ui.inventory) {
+      ui.inventory.picture(id, url);
+    } else {
+      pendingPictures.push([id, url]);
+    }
+  }
+
   function poll(pointer, capacity) {
     const bytes = queue.shift();
     if (bytes === undefined) {
@@ -300,13 +660,16 @@
   }
 
   function isOpen() {
-    return isOpenNow ? 1 : 0;
+    return isOpenNow || state.inside !== null ? 1 : 0;
   }
 
   function start() {
     mount();
     const ui = window.babygameUi;
     if (ui && ui.inventory) {
+      for (const [id, url] of pendingPictures) {
+        ui.inventory.picture(id, url);
+      }
       if (pendingJson !== null) {
         ui.inventory.show(pendingJson);
       }
@@ -324,10 +687,11 @@
 
   miniquad_add_plugin({
     name: "babygame_inventory",
-    version: 1,
+    version: 2,
     register_plugin: function (importObject) {
       importObject.env.babygame_inventory_show = show;
       importObject.env.babygame_inventory_show_mount = showMount;
+      importObject.env.babygame_inventory_thumbnail = thumbnail;
       importObject.env.babygame_inventory_poll = poll;
       importObject.env.babygame_inventory_is_open = isOpen;
     },

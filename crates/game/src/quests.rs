@@ -49,6 +49,11 @@ impl QuestMenu {
         menu
     }
 
+    /// Shows the quests again, as they are now.
+    pub fn refresh(&self, driver: &Driver) {
+        show(&driver.world().quests, Feedback::None);
+    }
+
     /// True while the menu covers the game: the game ignores input then.
     pub fn is_open(&self) -> bool {
         imp::is_open()

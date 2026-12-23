@@ -73,10 +73,22 @@ pub const QUEST_STARS_MAX: u8 = 3;
 /// pay more than proportionally, so the stars mean something.
 pub const QUEST_REWARD_COINS: [u64; QUEST_STARS_MAX as usize] = [10, 25, 50];
 
-/// Items in the catalog (`gear::ITEMS`). What she owns is a `u32` bitmask.
-pub const ITEMS_COUNT: usize = 14;
-/// The fastest vehicle, 12 m/s: three times walking speed.
-pub const VEHICLE_SPEED_MAX_MU_PER_TICK: i32 = 200;
+/// Items in the catalog (`gear::ITEMS`). What she owns is a `u64` bitmask.
+pub const ITEMS_COUNT: usize = 29;
+/// Vehicles and pets in the catalog: each has a record in `Gear`.
+pub const VEHICLES_COUNT: usize = 3;
+pub const PETS_COUNT: usize = 3;
+/// The fastest a vehicle can ever go, fully upgraded: 15.6 m/s, about
+/// four times walking speed. The pink car's 12 m/s plus two upgrades.
+pub const VEHICLE_SPEED_MAX_MU_PER_TICK: i32 = 260;
+/// Garage upgrades: each adds this much top speed (and 1 acceleration).
+pub const VEHICLE_LEVEL_MAX: u8 = 2;
+pub const VEHICLE_UPGRADE_SPEED_PERCENT: i32 = 15;
+/// Price of the first and second upgrade.
+pub const VEHICLE_UPGRADE_PRICE_COINS: [u64; VEHICLE_LEVEL_MAX as usize] = [100, 200];
+/// Colors at the garage, including the original (`gear::PAINTS`).
+pub const PAINTS_COUNT: usize = 6;
+pub const PAINT_PRICE_COINS: u64 = 40;
 /// Speed lost per tick when the stick is let go (or held less far).
 pub const VEHICLE_BRAKE_MU_PER_TICK: i32 = 6;
 /// Steering amounts (`VehicleStats::steer_units_per_tick`) in one radian.
@@ -88,6 +100,37 @@ pub const MOUNT_RANGE_MU: i32 = 2_000;
 pub const VEHICLE_SUMMON_DISTANCE_MU: i32 = 1_300;
 /// Getting off, she steps this far to the vehicle's left.
 pub const DISMOUNT_STEP_MU: i32 = 800;
+
+/// A pet stops this close behind her, walks to catch up when farther,
+/// runs when much farther, and jumps to her side when left far behind
+/// (by a car, say).
+pub const PET_FOLLOW_MU: i32 = 1_500;
+pub const PET_RUN_FROM_MU: i32 = 5_000;
+pub const PET_TELEPORT_FROM_MU: i32 = 25_000;
+/// 4.8 and 13.2 m/s.
+pub const PET_WALK_MU_PER_TICK: i32 = 80;
+pub const PET_RUN_MU_PER_TICK: i32 = 220;
+pub const PET_HAPPINESS_MAX: u8 = 100;
+/// A new pet arrives fairly happy.
+pub const PET_HAPPINESS_START: u8 = 60;
+/// The pet that is out loses a point of happiness every 2 minutes of play.
+pub const PET_HAPPINESS_DECAY_TICKS: u64 = 2 * 60 * TICKS_PER_SECOND as u64;
+pub const PET_TREAT_HAPPINESS: u8 = 25;
+pub const TREATS_MAX: u8 = 99;
+/// Treats come in packs.
+pub const TREATS_PER_PACK: u8 = 5;
+pub const TREAT_PACK_PRICE_COINS: u64 = 15;
+
+/// The village: houses stand around the plaza at the north pole, this far
+/// from it (center to center), each a circle she can't walk into.
+pub const HOUSES_COUNT: usize = 4;
+pub const HOUSE_DISTANCE_MU: i32 = 14_000;
+pub const HOUSE_RADIUS_MU: i32 = 3_000;
+/// She can go in when this close to the door (on the wall facing the
+/// plaza).
+pub const DOOR_RANGE_MU: i32 = 2_000;
+/// Spots for furniture in her house: a 3 by 3 grid.
+pub const HOME_SLOTS: usize = 9;
 
 // Compile-time checks: the limits must agree with each other.
 const _: () = assert!(TICK_DURATION_US * TICKS_PER_SECOND as u64 >= 1_000_000);
@@ -102,7 +145,18 @@ const _: () = assert!(PLAYER_ALTITUDE_MAX_MU < PLANET_RADIUS_MU);
 const _: () = assert!(QUESTS_MAX <= u8::MAX as usize);
 const _: () = assert!(QUEST_TITLE_BYTES_MAX <= u8::MAX as usize);
 const _: () = assert!(QUEST_REWARD_COINS[0] > 0);
-const _: () = assert!(ITEMS_COUNT < u32::BITS as usize);
+const _: () = assert!(ITEMS_COUNT < u64::BITS as usize);
+const _: () = assert!(ITEMS_COUNT <= u8::MAX as usize);
+const _: () = assert!(PAINTS_COUNT <= u8::MAX as usize);
+const _: () = assert!(PET_TREAT_HAPPINESS <= PET_HAPPINESS_MAX);
+const _: () = assert!(PET_HAPPINESS_START <= PET_HAPPINESS_MAX);
+const _: () = assert!(TREATS_PER_PACK <= TREATS_MAX);
+const _: () = assert!(PET_FOLLOW_MU < PET_RUN_FROM_MU && PET_RUN_FROM_MU < PET_TELEPORT_FROM_MU);
+const _: () = assert!(PET_RUN_MU_PER_TICK <= VEHICLE_SPEED_MAX_MU_PER_TICK);
+// Houses must not overlap each other or the plaza, and the door must be
+// reachable from outside the wall.
+const _: () = assert!(HOUSE_DISTANCE_MU > 2 * HOUSE_RADIUS_MU);
+const _: () = assert!(DOOR_RANGE_MU > 0);
 // One riding tick must stay a small angle, like a walking tick.
 const _: () = assert!(
     (VEHICLE_SPEED_MAX_MU_PER_TICK as i64 * ONE as i64 / PLANET_RADIUS_MU as i64)

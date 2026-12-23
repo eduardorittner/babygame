@@ -11,6 +11,7 @@ use crate::input::Input;
 use crate::ports::{Clock, Entropy, InputSource, Storage};
 use crate::quest::{QuestCommand, QuestError, QuestOutcome};
 use crate::save::{self, DecodeError};
+use crate::village::{VillageCommand, VillageError, VillageOutcome};
 use crate::world::World;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -163,6 +164,18 @@ impl Driver {
         storage: &mut impl Storage,
     ) -> Result<GearOutcome, GearError> {
         let outcome = self.world.apply_gear(command)?;
+        self.save(storage);
+        Ok(outcome)
+    }
+
+    /// Applies a village command (doors, shops, decorating), between
+    /// ticks, and saves at once if it changed anything, like `apply`.
+    pub fn apply_village(
+        &mut self,
+        command: VillageCommand,
+        storage: &mut impl Storage,
+    ) -> Result<VillageOutcome, VillageError> {
+        let outcome = self.world.apply_village(command)?;
         self.save(storage);
         Ok(outcome)
     }

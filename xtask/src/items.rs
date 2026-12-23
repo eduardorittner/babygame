@@ -35,18 +35,18 @@ pub const MATERIALS: [(&str, Color); 5] = [
 ];
 
 // Linear RGB, as glTF expects (the game converts to sRGB, which lightens).
-const PINK: Color = [1.0, 0.42, 0.60];
-const PASTEL: Color = [1.0, 0.70, 0.80];
-const HOT_PINK: Color = [0.95, 0.10, 0.38];
-const WHITE: Color = [1.0, 0.97, 0.95];
+pub(crate) const PINK: Color = [1.0, 0.42, 0.60];
+pub(crate) const PASTEL: Color = [1.0, 0.70, 0.80];
+pub(crate) const HOT_PINK: Color = [0.95, 0.10, 0.38];
+pub(crate) const WHITE: Color = [1.0, 0.97, 0.95];
 /// Blacker than her charcoal fur, so black clothes read on her.
-const BLACK: Color = [0.016, 0.014, 0.02];
-const CHARCOAL: Color = [0.06, 0.055, 0.065];
-const STONE: Color = [0.32, 0.30, 0.27];
-const SAGE: Color = [0.25, 0.36, 0.26];
-const STRAWBERRY: Color = [0.85, 0.05, 0.16];
-const MINT: Color = [0.35, 0.85, 0.65];
-const LILAC: Color = [0.62, 0.45, 0.95];
+pub(crate) const BLACK: Color = [0.016, 0.014, 0.02];
+pub(crate) const CHARCOAL: Color = [0.06, 0.055, 0.065];
+pub(crate) const STONE: Color = [0.32, 0.30, 0.27];
+pub(crate) const SAGE: Color = [0.25, 0.36, 0.26];
+pub(crate) const STRAWBERRY: Color = [0.85, 0.05, 0.16];
+pub(crate) const MINT: Color = [0.35, 0.85, 0.65];
+pub(crate) const LILAC: Color = [0.62, 0.45, 0.95];
 const TIRE: Color = [0.03, 0.03, 0.035];
 
 /// How far cloth stands off the fur, in meters.
@@ -83,7 +83,11 @@ pub fn models() -> Vec<(&'static str, Vec<Part>)> {
 
 // ------------------------------------------------------------------ helpers
 
-fn part(name: &'static str, translation: Vec3, pieces: Vec<(&'static str, Geometry)>) -> Part {
+pub(crate) fn part(
+    name: &'static str,
+    translation: Vec3,
+    pieces: Vec<(&'static str, Geometry)>,
+) -> Part {
     Part {
         name,
         translation,
@@ -91,18 +95,18 @@ fn part(name: &'static str, translation: Vec3, pieces: Vec<(&'static str, Geomet
     }
 }
 
-fn grown(field: Field, by: f64) -> Field {
+pub(crate) fn grown(field: Field, by: f64) -> Field {
     Rc::new(move |p| field(p) - by)
 }
 
 /// Inside both.
-fn both(a: Field, b: Field) -> Field {
+pub(crate) fn both(a: Field, b: Field) -> Field {
     Rc::new(move |p| a(p).max(b(p)))
 }
 
 /// Inside both, with the crease where they meet rounded over about `k`
 /// meters: a sharp crease would split the outline into spikes.
-fn smooth_both(k: f64, a: Field, b: Field) -> Field {
+pub(crate) fn smooth_both(k: f64, a: Field, b: Field) -> Field {
     Rc::new(move |p| {
         let (da, db) = (a(p), b(p));
         let h = (k - (da - db).abs()).max(0.0) / k;
@@ -111,15 +115,15 @@ fn smooth_both(k: f64, a: Field, b: Field) -> Field {
 }
 
 /// Inside `a` but not `b`.
-fn minus(a: Field, b: Field) -> Field {
+pub(crate) fn minus(a: Field, b: Field) -> Field {
     Rc::new(move |p| a(p).max(-b(p)))
 }
 
-fn above(height: f64) -> Field {
+pub(crate) fn above(height: f64) -> Field {
     Rc::new(move |p| height - p[1])
 }
 
-fn below(height: f64) -> Field {
+pub(crate) fn below(height: f64) -> Field {
     Rc::new(move |p| p[1] - height)
 }
 
@@ -137,7 +141,7 @@ fn skirt(top: f64, bottom: f64, radius_top: f64, radius_bottom: f64) -> Field {
 }
 
 /// A doughnut around an axis along X: a tire.
-fn torus_x(center: Vec3, radius: f64, thickness: f64) -> Field {
+pub(crate) fn torus_x(center: Vec3, radius: f64, thickness: f64) -> Field {
     Rc::new(move |p| {
         let (x, y, z) = (p[0] - center[0], p[1] - center[1], p[2] - center[2]);
         let ring = (y * y + z * z).sqrt() - radius;
@@ -148,7 +152,7 @@ fn torus_x(center: Vec3, radius: f64, thickness: f64) -> Field {
 /// A rounded box: a capsule squashed into a slab.
 /// A box with rounded edges (half its shortest side), `half` its half
 /// sizes.
-fn slab(center: Vec3, half: Vec3) -> Field {
+pub(crate) fn slab(center: Vec3, half: Vec3) -> Field {
     let rounding = half[0].min(half[1]).min(half[2]) * 0.5;
     let inner: Vec3 = half.map(|h| h - rounding);
     Rc::new(move |p| {
@@ -159,7 +163,7 @@ fn slab(center: Vec3, half: Vec3) -> Field {
 }
 
 /// Polka dots: a lattice of balls `spacing` apart, `radius` wide.
-fn dots(spacing: f64, radius: f64, offset: Vec3) -> Field {
+pub(crate) fn dots(spacing: f64, radius: f64, offset: Vec3) -> Field {
     Rc::new(move |p| {
         let mut squared = 0.0;
         for i in 0..3 {
@@ -172,7 +176,7 @@ fn dots(spacing: f64, radius: f64, offset: Vec3) -> Field {
 }
 
 /// Stripes across an axis: bands `width` wide, every `spacing` meters.
-fn stripes(axis: usize, spacing: f64, width: f64) -> Field {
+pub(crate) fn stripes(axis: usize, spacing: f64, width: f64) -> Field {
     Rc::new(move |p| {
         let q = p[axis] / spacing;
         (q - q.round_ties_even()).abs() * spacing - width / 2.0
@@ -180,7 +184,7 @@ fn stripes(axis: usize, spacing: f64, width: f64) -> Field {
 }
 
 /// A heart in the XY plane, `size` across, `depth` thick, point down.
-fn heart(center: Vec3, size: f64, depth: f64) -> Field {
+pub(crate) fn heart(center: Vec3, size: f64, depth: f64) -> Field {
     let lobe = size * 0.3;
     let shape = smooth_union(
         size * 0.12,
@@ -207,7 +211,7 @@ fn heart(center: Vec3, size: f64, depth: f64) -> Field {
 }
 
 /// Meshes `field` inside the box and paints it.
-fn painted(
+pub(crate) fn painted(
     field: &Field,
     min: Vec3,
     max: Vec3,
@@ -221,7 +225,7 @@ fn painted(
 }
 
 /// A small UV ellipsoid, for details on top (beads, studs, lights).
-fn bead(center: Vec3, radii: Vec3) -> Geometry {
+pub(crate) fn bead(center: Vec3, radii: Vec3) -> Geometry {
     let (rings, segments) = (5, 10);
     let mut g = Geometry::default();
     for ring in 0..=rings {
@@ -258,7 +262,7 @@ fn bead(center: Vec3, radii: Vec3) -> Geometry {
 /// A thin six-sided rod from `a` to `b` that narrows to `radius_b`, for
 /// spokes, spikes and poles. Too thin for the outline; open at the ends,
 /// which are always inside something or too small to see.
-fn rod(a: Vec3, b: Vec3, radius: f64) -> Geometry {
+pub(crate) fn rod(a: Vec3, b: Vec3, radius: f64) -> Geometry {
     tapered_rod(a, b, radius, radius)
 }
 
@@ -288,7 +292,7 @@ fn tapered_rod(a: Vec3, b: Vec3, radius_a: f64, radius_b: f64) -> Geometry {
     g
 }
 
-fn merge(geometries: Vec<Geometry>) -> Geometry {
+pub(crate) fn merge(geometries: Vec<Geometry>) -> Geometry {
     let mut merged = Geometry::default();
     for g in geometries {
         assert!(g.colors.is_none(), "merge only unpainted details");

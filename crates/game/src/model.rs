@@ -13,6 +13,8 @@ const GLTF: &[u8] = include_bytes!("../../../assets/character.gltf");
 const BIN: &[u8] = include_bytes!("../../../assets/character.bin");
 const ITEMS_GLTF: &[u8] = include_bytes!("../../../assets/items.gltf");
 const ITEMS_BIN: &[u8] = include_bytes!("../../../assets/items.bin");
+const VILLAGE_GLTF: &[u8] = include_bytes!("../../../assets/village.gltf");
+const VILLAGE_BIN: &[u8] = include_bytes!("../../../assets/village.bin");
 
 /// macroquad clamps a single draw call at 5000 indices.
 pub const PRIMITIVE_INDICES_MAX: usize = 4_999;
@@ -55,6 +57,11 @@ impl Model {
 
     pub fn items() -> Model {
         load(ITEMS_GLTF, ITEMS_BIN, "items.bin").expect("assets/items.gltf is valid")
+    }
+
+    /// Houses, the room, furniture, pets and pet accessories.
+    pub fn village() -> Model {
+        load(VILLAGE_GLTF, VILLAGE_BIN, "village.bin").expect("assets/village.gltf is valid")
     }
 
     /// The parts directly under the root node named `name`.
@@ -224,14 +231,34 @@ mod tests {
         use babygame_core::ItemKind;
         let character = Model::character();
         let items = Model::items();
+        let village = Model::village();
+        for house in [
+            babygame_core::HouseId::Home,
+            babygame_core::HouseId::Boutique,
+            babygame_core::HouseId::Garage,
+            babygame_core::HouseId::PetShop,
+        ] {
+            assert!(village.children_of(house.key()).next().is_some());
+        }
+        assert!(village.children_of("sala").next().is_some());
         for item in &ITEMS {
-            let parts: Vec<&Part> = items.children_of(item.key).map(|(_, part)| part).collect();
+            let model = match item.kind {
+                ItemKind::Outfit | ItemKind::Accessory | ItemKind::Vehicle => &items,
+                ItemKind::Furniture | ItemKind::Pet | ItemKind::PetAccessory => &village,
+            };
+            let parts: Vec<&Part> = model.children_of(item.key).map(|(_, part)| part).collect();
             assert!(!parts.is_empty(), "no model for {}", item.key);
             for part in &parts {
                 for primitive in &part.primitives {
                     assert!(primitive.indices.len() <= PRIMITIVE_INDICES_MAX);
                     assert_eq!(primitive.colors.len(), primitive.positions.len());
                 }
+            }
+            if !matches!(
+                item.kind,
+                ItemKind::Outfit | ItemKind::Accessory | ItemKind::Vehicle
+            ) {
+                continue;
             }
             if item.kind == ItemKind::Vehicle {
                 assert!(parts.iter().any(|part| part.name == "seat"), "{}", item.key);

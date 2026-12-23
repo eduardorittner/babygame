@@ -33,6 +33,7 @@ pub mod ports;
 pub mod prng;
 pub mod quest;
 pub mod save;
+pub mod village;
 pub mod world;
 
 pub use driver::{BootOutcome, Driver, Frame};
@@ -42,4 +43,5 @@ pub use input::Input;
 pub use ports::{Clock, Entropy, InputSource, Storage, StorageError};
 pub use prng::Prng;
 pub use quest::{QuestCommand, QuestError, QuestId, QuestOutcome, QuestTitle, Stars};
+pub use village::{HouseId, VillageCommand, VillageError, VillageOutcome};
 pub use world::{TickEvents, World};

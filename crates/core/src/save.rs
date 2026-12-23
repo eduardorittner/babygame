@@ -1,6 +1,6 @@
 //! Save format: fixed size, little-endian, versioned, checksummed.
 //!
-//! Layout (version 5):
+//! Layout (version 6):
 //!   magic "BBYG" | version u16 | tick u64 | prng u64
 //!   | position x,y,z i32 | forward x,y,z i32
 //!   | facing x,y,z i32 | altitude i32 | velocity_up i32 | grounded u8
@@ -9,11 +9,16 @@
 //!   | QUESTS_MAX quest records: id u32 | stars u8 | title_length u8
 //!     | title, zero-padded to QUEST_TITLE_BYTES_MAX
 //!     (records past quest_count are all zeros)
-//!   | owned u32 | outfit u8 | accessory u8 | vehicle u8 | riding u8
+//!   | owned u64 | outfit u8 | accessory u8 | vehicle u8 | riding u8
 //!   | ride_speed i32 | vehicle position x,y,z i32 | vehicle heading x,y,z i32
 //!   | distance_ridden u64
 //!     (item ids, 0 for none; with no vehicle, its position and heading
 //!     are zeros)
+//!   | inside u8 (0 outside, else `HouseId::code`) | pet u8 | pet_accessory u8
+//!   | treats u8 | VEHICLES_COUNT records: paint u8 | level u8
+//!   | PETS_COUNT happiness u8 | pet position x,y,z i32 | pet heading x,y,z i32
+//!     (zeros with no pet out)
+//!   | HOME_SLOTS records: furniture u8 | rotation u8 (zeros when empty)
 //!   | checksum u32
 //!
 //! The checksum is FNV-1a 32 over every byte before it. Every byte has one
@@ -21,8 +26,11 @@
 //! so a save is the world's canonical encoding and its hash is the world's
 //! state hash.
 //!
-//! Version 4 (before items) is the version 5 layout without the gear; it
-//! still loads, with every item in the bag and nothing on.
+//! Version 5 (before the village) is the version 6 layout with `owned` as a
+//! u32 and no village section; it loads outside, with its items, no pet,
+//! and nothing customized or placed. Version 4 (before items) is the
+//! version 5 layout without the gear; it still loads, with the 14 items of
+//! that time in the bag (they were free then) and nothing on.
 //! Version 3 (before the camera could turn) stored facing as the stick
 //! direction relative to the camera, `facing x,z i8`, in place of the
 //! facing vector; it still loads, and the facing is turned into a vector.
@@ -30,27 +38,37 @@
 //! then the checksum) still loads too, with an empty quest log. Version 1
 //! (the gem arena) is rejected: those saves start a new game.
 
-use crate::constants::{INPUT_AXIS_MAX, QUESTS_MAX, QUEST_TITLE_BYTES_MAX, SAVE_BYTES_MAX};
+use crate::constants::{
+    HOME_SLOTS, INPUT_AXIS_MAX, PETS_COUNT, QUESTS_MAX, QUEST_TITLE_BYTES_MAX, SAVE_BYTES_MAX,
+    VEHICLES_COUNT,
+};
 use crate::fixed::{normalize_wide, Vec3};
-use crate::gear::{Gear, ItemId, Vehicle};
+use crate::gear::{Gear, ItemId, Pet, Vehicle, VehicleCustom};
 use crate::hash::fnv1a_32;
 use crate::prng::Prng;
 use crate::quest::{Quest, QuestId, QuestLog, QuestTitle, Stars};
+use crate::village::{Home, HouseId, Placed};
 use crate::world::{Player, World};
 
 pub const SAVE_MAGIC: [u8; 4] = *b"BBYG";
-pub const SAVE_VERSION: u16 = 5;
+pub const SAVE_VERSION: u16 = 6;
 const HEADER_BYTES: usize = 4 + 2;
 const WORLD_BYTES: usize = 8 + 8 + 12 + 12 + 12 + 4 + 4 + 1 + 8;
 /// Versions 2 and 3 stored facing in 2 bytes instead of 12.
 const WORLD_BYTES_V3: usize = WORLD_BYTES - 10;
 const QUEST_RECORD_BYTES: usize = 4 + 1 + 1 + QUEST_TITLE_BYTES_MAX;
 const QUEST_LOG_BYTES: usize = 8 + 4 + 4 + 1 + QUESTS_MAX * QUEST_RECORD_BYTES;
-const GEAR_BYTES: usize = 4 + 1 + 1 + 1 + 1 + 4 + 12 + 12 + 8;
+const GEAR_BYTES: usize = 8 + 1 + 1 + 1 + 1 + 4 + 12 + 12 + 8;
+/// Version 5 stored `owned` in 4 bytes.
+const GEAR_BYTES_V5: usize = GEAR_BYTES - 4;
+const VILLAGE_BYTES: usize =
+    1 + 1 + 1 + 1 + VEHICLES_COUNT * 2 + PETS_COUNT + 12 + 12 + HOME_SLOTS * 2;
 const CHECKSUM_BYTES: usize = 4;
 pub const SAVE_BYTES: usize =
-    HEADER_BYTES + WORLD_BYTES + QUEST_LOG_BYTES + GEAR_BYTES + CHECKSUM_BYTES;
-const SAVE_BYTES_V4: usize = SAVE_BYTES - GEAR_BYTES;
+    HEADER_BYTES + WORLD_BYTES + QUEST_LOG_BYTES + GEAR_BYTES + VILLAGE_BYTES + CHECKSUM_BYTES;
+const SAVE_BYTES_V5: usize =
+    HEADER_BYTES + WORLD_BYTES + QUEST_LOG_BYTES + GEAR_BYTES_V5 + CHECKSUM_BYTES;
+const SAVE_BYTES_V4: usize = SAVE_BYTES_V5 - GEAR_BYTES_V5;
 const SAVE_BYTES_V3: usize = HEADER_BYTES + WORLD_BYTES_V3 + QUEST_LOG_BYTES + CHECKSUM_BYTES;
 const SAVE_BYTES_V2: usize = HEADER_BYTES + WORLD_BYTES_V3 + CHECKSUM_BYTES;
 const _: () = assert!(SAVE_BYTES <= SAVE_BYTES_MAX);
@@ -118,6 +136,30 @@ pub fn encode(world: &World) -> [u8; SAVE_BYTES] {
     }
     writer.bytes(&world.distance_ridden_mu.to_le_bytes());
 
+    writer.bytes(&[
+        world.inside.map_or(0, HouseId::code),
+        id(gear.pet.map(|pet| pet.item)),
+        id(gear.pet_accessory),
+        gear.treats,
+    ]);
+    for custom in gear.vehicle_custom {
+        writer.bytes(&[custom.paint, custom.level]);
+    }
+    writer.bytes(&gear.pet_happiness);
+    match gear.pet {
+        Some(pet) => {
+            writer.vec3(pet.position);
+            writer.vec3(pet.heading);
+        }
+        None => writer.length += 24,
+    }
+    for slot in world.home.slots {
+        match slot {
+            Some(placed) => writer.bytes(&[placed.item.0, placed.rotation]),
+            None => writer.length += 2,
+        }
+    }
+
     let checksum = fnv1a_32(&writer.buffer[..writer.length]);
     writer.bytes(&checksum.to_le_bytes());
     assert_eq!(writer.length, SAVE_BYTES);
@@ -137,6 +179,7 @@ pub fn decode(bytes: &[u8]) -> Result<World, DecodeError> {
         2 => SAVE_BYTES_V2,
         3 => SAVE_BYTES_V3,
         4 => SAVE_BYTES_V4,
+        5 => SAVE_BYTES_V5,
         SAVE_VERSION => SAVE_BYTES,
         _ => return Err(DecodeError::Version),
     };
@@ -170,10 +213,15 @@ pub fn decode(bytes: &[u8]) -> Result<World, DecodeError> {
     } else {
         reader.quest_log()?
     };
-    let (gear, riding, ride_speed_mu_per_tick, distance_ridden_mu) = if version == SAVE_VERSION {
-        reader.gear()?
+    let (mut gear, riding, ride_speed_mu_per_tick, distance_ridden_mu) = match version {
+        2..=4 => (Gear::before_shops(), false, 0, 0),
+        5 => reader.gear(false)?,
+        _ => reader.gear(true)?,
+    };
+    let (inside, home) = if version == SAVE_VERSION {
+        reader.village(&mut gear)?
     } else {
-        (Gear::starter(), false, 0, 0)
+        (None, Home::new())
     };
     assert_eq!(reader.offset, bytes.len() - CHECKSUM_BYTES);
 
@@ -197,6 +245,8 @@ pub fn decode(bytes: &[u8]) -> Result<World, DecodeError> {
         quests,
         gear,
         distance_ridden_mu,
+        inside,
+        home,
     };
     // A checksum only proves the bytes are the ones we wrote. Checking the
     // invariants too means not even a bug in an old build can load as a
@@ -328,8 +378,13 @@ impl Reader<'_> {
 
     /// The gear, whether she rides, her riding speed and distance ridden.
     /// Only the byte layout is checked here; `World::check` does the rest.
-    fn gear(&mut self) -> Result<(Gear, bool, i32, u64), DecodeError> {
-        let owned = self.u32();
+    /// Versions before 6 stored `owned` in 4 bytes (`wide` false).
+    fn gear(&mut self, wide: bool) -> Result<(Gear, bool, i32, u64), DecodeError> {
+        let owned = if wide {
+            u64::from_le_bytes(self.array())
+        } else {
+            u64::from(self.u32())
+        };
         let [outfit, accessory, vehicle_item, riding] = self.array::<4>();
         let id = |byte: u8| (byte != 0).then_some(ItemId(byte));
         let riding = match riding {
@@ -355,8 +410,51 @@ impl Reader<'_> {
             outfit: id(outfit),
             accessory: id(accessory),
             vehicle,
+            ..Gear::new()
         };
         Ok((gear, riding, ride_speed_mu_per_tick, distance_ridden_mu))
+    }
+
+    /// The house she is in and her house's furniture; the pet, treats and
+    /// customizations go into `gear`. Layout only, like `gear`.
+    fn village(&mut self, gear: &mut Gear) -> Result<(Option<HouseId>, Home), DecodeError> {
+        let [inside, pet_item, pet_accessory, treats] = self.array::<4>();
+        let inside = match inside {
+            0 => None,
+            code => Some(
+                HouseId::from_code(code)
+                    .ok_or(DecodeError::Invalid("inside a house that does not exist"))?,
+            ),
+        };
+        let id = |byte: u8| (byte != 0).then_some(ItemId(byte));
+        for custom in gear.vehicle_custom.iter_mut() {
+            let [paint, level] = self.array::<2>();
+            *custom = VehicleCustom { paint, level };
+        }
+        gear.pet_happiness = self.array::<PETS_COUNT>();
+        let position = self.vec3();
+        let heading = self.vec3();
+        gear.pet = match id(pet_item) {
+            Some(item) => Some(Pet {
+                item,
+                position,
+                heading,
+            }),
+            None if position == Vec3::default() && heading == Vec3::default() => None,
+            None => return Err(DecodeError::Invalid("no pet, but a pet position")),
+        };
+        gear.pet_accessory = id(pet_accessory);
+        gear.treats = treats;
+        let mut home = Home::new();
+        for slot in home.slots.iter_mut() {
+            let [item, rotation] = self.array::<2>();
+            *slot = match id(item) {
+                Some(item) => Some(Placed { item, rotation }),
+                None if rotation == 0 => None,
+                None => return Err(DecodeError::Invalid("an empty spot is turned")),
+            };
+        }
+        Ok((inside, home))
     }
 }
 
@@ -364,12 +462,19 @@ impl Reader<'_> {
 mod tests {
     use super::*;
     use crate::constants::ONE;
-    use crate::gear::{item_by_key, GearCommand};
+    use crate::gear::{item_by_key, GearCommand, OWNED_BEFORE_SHOPS};
     use crate::input::Input;
     use crate::quest::QuestCommand;
 
-    fn played_world() -> World {
+    fn id(key: &str) -> ItemId {
+        item_by_key(key).expect("in the catalog").id
+    }
+
+    /// A world from before shops (version 5 had nothing else): she walked,
+    /// added quests, and rides the bike with an outfit and purse on.
+    fn played_world_before_shops() -> World {
         let mut world = World::new(SEED);
+        world.gear.owned = OWNED_BEFORE_SHOPS;
         for tick in 0..500u32 {
             let jump = tick % 97 == 0;
             world.tick(Input {
@@ -393,11 +498,9 @@ mod tests {
             .quests
             .apply(QuestCommand::Complete { id: trash })
             .expect("completed");
-        let id = |key| item_by_key(key).expect("in the catalog").id;
+        // Outfits change only at home; this test only needs one on.
+        world.gear.outfit = Some(id("jaqueta_rock"));
         for command in [
-            GearCommand::Wear {
-                item: id("jaqueta_rock"),
-            },
             GearCommand::Wear {
                 item: id("bolsa_coracao"),
             },
@@ -425,6 +528,59 @@ mod tests {
         }
         assert!(world.player.riding && world.player.ride_speed_mu_per_tick > 0);
         world
+    }
+
+    /// Everything a save holds: the world above, plus a pet out with a
+    /// bow, treats, a painted and upgraded bike, and furniture at home.
+    fn played_world() -> World {
+        let mut world = played_world_before_shops();
+        for key in ["gatinho", "lacinho_pet", "cama_nuvem", "plantinha"] {
+            world.gear.give(id(key));
+        }
+        world.gear.pet_happiness[0] = 73;
+        world.gear.treats = 4;
+        world.gear.vehicle_custom[0] = VehicleCustom { paint: 3, level: 2 };
+        world.home.slots[0] = Some(Placed {
+            item: id("cama_nuvem"),
+            rotation: 1,
+        });
+        world.home.slots[8] = Some(Placed {
+            item: id("plantinha"),
+            rotation: 0,
+        });
+        for command in [
+            GearCommand::CallPet {
+                item: id("gatinho"),
+            },
+            GearCommand::Wear {
+                item: id("lacinho_pet"),
+            },
+        ] {
+            world.apply_gear(command).expect("applied");
+        }
+        for _ in 0..40 {
+            world.tick(Input {
+                move_z: -100,
+                ..Input::IDLE
+            });
+        }
+        world.assert_invariants();
+        world
+    }
+
+    /// Where the gear section starts in versions 5 and 6.
+    const GEAR_OFFSET: usize = HEADER_BYTES + WORLD_BYTES + QUEST_LOG_BYTES;
+
+    /// `world` in the version 5 layout: `owned` in 4 bytes, no village.
+    fn encode_v5(world: &World) -> Vec<u8> {
+        let v6 = encode(world);
+        let mut v5 = v6[..GEAR_OFFSET + 4].to_vec();
+        v5.extend_from_slice(&v6[GEAR_OFFSET + 8..GEAR_OFFSET + GEAR_BYTES]);
+        v5.extend_from_slice(&[0; CHECKSUM_BYTES]);
+        v5[4..6].copy_from_slice(&5u16.to_le_bytes());
+        assert_eq!(v5.len(), SAVE_BYTES_V5);
+        reseal(&mut v5);
+        v5
     }
 
     /// `world` in the version 4 layout: everything but the gear.
@@ -462,6 +618,9 @@ mod tests {
             world.player.ride_speed_mu_per_tick
         );
         assert_eq!(decoded.distance_ridden_mu, world.distance_ridden_mu);
+        assert_eq!(decoded.home, world.home);
+        assert_eq!(decoded.inside, world.inside);
+        assert!(decoded.gear.pet.is_some());
         let titles: Vec<&str> = decoded.quests.quests().map(|q| q.title.as_str()).collect();
         assert_eq!(titles, ["lavar a louça 🍽️", "laundry"]);
         assert_eq!(
@@ -525,13 +684,24 @@ mod tests {
     }
 
     #[test]
-    fn version_4_saves_load_on_foot_with_every_item_in_the_bag() {
+    fn version_5_saves_load_with_their_items_and_no_village() {
+        let world = played_world_before_shops();
+        let loaded = decode(&encode_v5(&world)).expect("version 5 still loads");
+        assert_eq!(loaded.state_hash(), world.state_hash());
+        assert_eq!(loaded.gear, world.gear);
+        assert!(loaded.player.riding);
+        assert_eq!(loaded.home, Home::new());
+        assert_eq!(loaded.inside, None);
+    }
+
+    #[test]
+    fn version_4_saves_load_on_foot_with_the_first_items_in_the_bag() {
         let world = played_world();
         let loaded = decode(&encode_v4(&world)).expect("version 4 still loads");
         assert_eq!(loaded.player.position, world.player.position);
         assert_eq!(loaded.player.facing, world.player.facing);
         assert_eq!(loaded.quests, world.quests);
-        assert_eq!(loaded.gear, Gear::starter());
+        assert_eq!(loaded.gear, Gear::before_shops());
         assert!(!loaded.player.riding);
         assert_eq!(loaded.player.ride_speed_mu_per_tick, 0);
         let resaved = decode(&encode(&loaded)).expect("valid save");
@@ -542,12 +712,12 @@ mod tests {
     fn non_canonical_gear_bytes_are_rejected() {
         let world = played_world();
         let bytes = encode(&world);
-        let gear = SAVE_BYTES - CHECKSUM_BYTES - GEAR_BYTES;
-        let (outfit, vehicle, riding) = (gear + 4, gear + 6, gear + 7);
+        let gear = GEAR_OFFSET;
+        let (outfit, vehicle, riding) = (gear + 8, gear + 10, gear + 11);
         let cases: [(usize, u8, &str); 5] = [
-            (gear + 1, 0x40, "an item past the catalog"),
+            (gear + 3, 0x40, "an item past the catalog"),
             (outfit, 7, "an accessory worn as an outfit"),
-            (outfit, 15, "an outfit that does not exist"),
+            (outfit, 31, "an outfit that does not exist"),
             (riding, 2, "riding is not a bool"),
             (vehicle, 3, "an outfit parked as a vehicle"),
         ];
@@ -566,7 +736,59 @@ mod tests {
         on_foot.player.ride_speed_mu_per_tick = 0;
         on_foot.gear.vehicle = None;
         let mut corrupt = encode(&on_foot);
-        corrupt[gear + 12] = 1;
+        corrupt[gear + 16] = 1;
+        reseal(&mut corrupt);
+        assert!(matches!(decode(&corrupt), Err(DecodeError::Invalid(_))));
+    }
+
+    #[test]
+    fn non_canonical_village_bytes_are_rejected() {
+        let world = played_world();
+        let bytes = encode(&world);
+        let village = GEAR_OFFSET + GEAR_BYTES;
+        let custom = village + 4;
+        let happiness = custom + VEHICLES_COUNT * 2;
+        let pet_position = happiness + PETS_COUNT;
+        let home = pet_position + 24;
+        let bed = id("cama_nuvem").0;
+        let cases: [(usize, u8, &str); 11] = [
+            (village, 5, "inside a house that does not exist"),
+            (village + 1, id("bicicleta").0, "a bike walking as a pet"),
+            (village + 1, id("coelhinho").0, "a pet she does not own"),
+            (village + 2, id("bolsa_coracao").0, "a purse on the pet"),
+            (village + 3, 100, "more treats than fit"),
+            (custom, 6, "a paint that does not exist"),
+            (custom + 1, 3, "upgraded past the limit"),
+            (happiness, 101, "happier than possible"),
+            (happiness + 1, 5, "a dog she does not own is happy"),
+            (home + 1, 4, "furniture turned four quarters"),
+            (home + 2, bed, "the same bed in two spots"),
+        ];
+        for (index, value, case) in cases {
+            let mut corrupt = bytes;
+            corrupt[index] = value;
+            reseal(&mut corrupt);
+            assert!(
+                matches!(decode(&corrupt), Err(DecodeError::Invalid(_))),
+                "{case} accepted"
+            );
+        }
+        let mut not_hers = world;
+        not_hers.gear.owned &= !id("patinete").bit_for_tests();
+        not_hers.gear.vehicle_custom[1].paint = 1;
+        assert!(
+            not_hers.check().is_err(),
+            "a scooter she does not own was painted"
+        );
+        // An empty spot must be all zeros, and so must no pet.
+        let mut corrupt = bytes;
+        corrupt[home + 3] = 1;
+        reseal(&mut corrupt);
+        assert!(matches!(decode(&corrupt), Err(DecodeError::Invalid(_))));
+        let mut no_pet = world;
+        no_pet.gear.pet = None;
+        let mut corrupt = encode(&no_pet);
+        corrupt[pet_position + 5] = 1;
         reseal(&mut corrupt);
         assert!(matches!(decode(&corrupt), Err(DecodeError::Invalid(_))));
     }
