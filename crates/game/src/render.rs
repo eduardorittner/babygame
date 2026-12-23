@@ -2,11 +2,12 @@
 //! floats and wall-clock animation are fine.
 
 use babygame_core::constants::*;
+use babygame_core::gear::ItemId;
 use babygame_core::{BootOutcome, Driver, Frame, World};
 use macroquad::models::Vertex;
 use macroquad::prelude::*;
 
-use crate::model::Model;
+use crate::model::{Model, Part};
 use crate::platform::DeviceInput;
 
 /// The camera aims a little ahead of her, so more of where she is going
@@ -65,10 +66,16 @@ void main() {
     gl_FragColor = color;
 }"#;
 
+/// Steps per meter ridden, for the bicycle's pedals.
+const PEDAL_PHASE_PER_METER: f32 = 4.0;
+
 /// Built once at startup.
 pub struct Scene {
     planet: Vec<Mesh>,
     character: Model,
+    items: Model,
+    /// For each part of `items`: the radius it rolls on, if it is a wheel.
+    wheel_radii: Vec<Option<f32>>,
     outline: Material,
 }
 
@@ -121,12 +128,29 @@ impl Scene {
             planet.push(planet_chunk(ring, rings));
             ring += rings;
         }
+        let items = Model::items();
+        let wheel_radii = items.parts.iter().map(wheel_radius).collect();
         Scene {
             planet,
             character: Model::character(),
+            items,
+            wheel_radii,
             outline: outline_material(),
         }
     }
+}
+
+/// A wheel turns around its own X axis: its radius is how far its tire
+/// reaches from that axis.
+fn wheel_radius(part: &Part) -> Option<f32> {
+    if !part.name.starts_with("wheel") {
+        return None;
+    }
+    part.primitives
+        .iter()
+        .flat_map(|primitive| &primitive.positions)
+        .map(|p| (p.y * p.y + p.z * p.z).sqrt())
+        .reduce(f32::max)
 }
 
 /// Rings `first..first + count` of a UV sphere, colored with soft patches
@@ -235,40 +259,140 @@ pub fn draw(
     let target = if moving { 1.0 } else { 0.0 };
     animation.swing += (target - animation.swing) * (get_frame_time() * 10.0).min(1.0);
     let light = (view.up * 1.0 - view.forward * 0.8 + view.right * 0.5).normalize();
+    if let (Some(vehicle), false) = (world.gear.vehicle, world.player.riding) {
+        let up = direction(vehicle.position);
+        let feet = up * units(PLANET_RADIUS_MU);
+        let frame = model_frame(feet, up, direction(vehicle.heading));
+        draw_disc(
+            &frame,
+            vec3(0.0, 0.03, 0.0),
+            vehicle_shadow_radius(vehicle.item),
+        );
+        draw_vehicle(scene, vehicle.item, &frame, light, world.distance_ridden_mu);
+    }
     draw_character(scene, world, &view, light, animation.swing);
 
     set_default_camera();
     draw_hud(driver, input);
 }
 
+/// A model's frame on the planet. Local coordinates follow glTF: x to the
+/// model's left, y up, z forward. up x facing gives a proper rotation (no
+/// mirroring).
+fn model_frame(feet: Vec3, up: Vec3, facing: Vec3) -> Mat4 {
+    let facing = (facing - up * facing.dot(up)).normalize();
+    let side = up.cross(facing);
+    Mat4::from_cols(
+        side.extend(0.0),
+        up.extend(0.0),
+        facing.extend(0.0),
+        feet.extend(1.0),
+    )
+}
+
+fn item_key(id: ItemId) -> &'static str {
+    id.item().expect("the core only keeps real items").key
+}
+
+fn vehicle_shadow_radius(id: ItemId) -> f32 {
+    if item_key(id) == "carrinho_rosa" {
+        1.0
+    } else {
+        0.55
+    }
+}
+
 fn draw_character(scene: &Scene, world: &World, view: &Frame3, light: Vec3, swing: f32) {
     let player = &world.player;
-    let facing = direction(player.facing);
-    let facing = (facing - view.up * facing.dot(view.up)).normalize();
-    // Local coordinates follow glTF: x to the character's left, y up,
-    // z forward. up x facing gives a proper rotation (no mirroring).
-    let side = view.up.cross(facing);
-    let frame = Mat4::from_cols(
-        side.extend(0.0),
-        view.up.extend(0.0),
-        facing.extend(0.0),
-        view.feet.extend(1.0),
-    );
-
+    let frame = model_frame(view.feet, view.up, direction(player.facing));
     let altitude = units(player.altitude_mu);
-    let shadow_radius = 0.4 * (1.0 - altitude / 2.0).clamp(0.4, 1.0);
-    draw_disc(&frame, vec3(0.0, 0.03 - altitude, 0.0), shadow_radius);
-
-    // Limbs swing with the distance walked, so the steps match the ground
-    // speed at any tilt of the stick.
-    let phase = world.distance_walked_mu as f32 / 1000.0 * STEPS_PHASE_PER_METER;
-    let stride = phase.sin() * STRIDE_RADIANS * swing;
-    let bob = phase.cos().abs() * 0.04 * swing;
-    let frame = frame * Mat4::from_translation(vec3(0.0, bob, 0.0));
+    let lift = (1.0 - altitude / 2.0).clamp(0.4, 1.0);
     let time = get_time() as f32;
-    draw_model(&scene.character, &scene.outline, &frame, light, |name| {
-        pose(name, stride, swing, time)
-    });
+    let riding = world.gear.vehicle.filter(|_| player.riding);
+
+    let globals = if let Some(vehicle) = riding {
+        draw_disc(
+            &frame,
+            vec3(0.0, 0.03 - altitude, 0.0),
+            vehicle_shadow_radius(vehicle.item) * lift,
+        );
+        draw_vehicle(scene, vehicle.item, &frame, light, world.distance_ridden_mu);
+        let key = item_key(vehicle.item);
+        let seat = scene
+            .items
+            .children_of(key)
+            .find(|(_, part)| part.name == "seat")
+            .map_or(Mat4::IDENTITY, |(_, part)| part.local);
+        let pedal = world.distance_ridden_mu as f32 / 1000.0 * PEDAL_PHASE_PER_METER;
+        draw_model(
+            &scene.character,
+            &scene.outline,
+            &(frame * seat),
+            light,
+            |name| ride_pose(key, name, pedal, time),
+        )
+    } else {
+        draw_disc(&frame, vec3(0.0, 0.03 - altitude, 0.0), 0.4 * lift);
+        // Limbs swing with the distance walked, so the steps match the
+        // ground speed at any tilt of the stick.
+        let phase = world.distance_walked_mu as f32 / 1000.0 * STEPS_PHASE_PER_METER;
+        let stride = phase.sin() * STRIDE_RADIANS * swing;
+        let bob = phase.cos().abs() * 0.04 * swing;
+        let frame = frame * Mat4::from_translation(vec3(0.0, bob, 0.0));
+        draw_model(&scene.character, &scene.outline, &frame, light, |name| {
+            pose(name, stride, swing, time)
+        })
+    };
+    for worn in [world.gear.outfit, world.gear.accessory]
+        .into_iter()
+        .flatten()
+    {
+        draw_worn(scene, item_key(worn), &globals, light);
+    }
+}
+
+/// Draws a worn item: each of its parts moves with the character part of
+/// the same name.
+fn draw_worn(scene: &Scene, key: &str, character_globals: &[Mat4], light: Vec3) {
+    for (_, part) in scene.items.children_of(key) {
+        let Some(index) = scene
+            .character
+            .parts
+            .iter()
+            .position(|c| c.name == part.name)
+        else {
+            continue;
+        };
+        draw_part(part, &character_globals[index], light, &scene.outline);
+    }
+}
+
+/// Draws a vehicle at `frame`, its wheels turned by the distance ridden.
+fn draw_vehicle(scene: &Scene, id: ItemId, frame: &Mat4, light: Vec3, ridden_mu: u64) {
+    let ridden = (ridden_mu % 1_000_000_000) as f32 / 1000.0;
+    for (index, part) in scene.items.children_of(item_key(id)) {
+        let spin = scene.wheel_radii[index].map_or(Mat4::IDENTITY, |radius| {
+            Mat4::from_rotation_x(ridden / radius)
+        });
+        draw_part(part, &(*frame * part.local * spin), light, &scene.outline);
+    }
+}
+
+/// Her pose on a vehicle: hands on the handlebar or the wheel, and on the
+/// bicycle, feet going round with the pedals.
+fn ride_pose(vehicle: &str, name: &str, pedal: f32, time: f32) -> Mat4 {
+    let (arms, legs, pedaling) = match vehicle {
+        "bicicleta" => (-1.0, -1.1, 0.45),
+        "patinete" => (-1.6, 0.0, 0.0),
+        _ => (-1.25, -1.45, 0.0),
+    };
+    match name {
+        "tail" => Mat4::from_rotation_z((time * 2.6).sin() * 0.15) * Mat4::from_rotation_x(-1.3),
+        "arm_left" | "arm_right" => Mat4::from_rotation_x(arms),
+        "leg_left" => Mat4::from_rotation_x(legs + pedal.sin() * pedaling),
+        "leg_right" => Mat4::from_rotation_x(legs - pedal.sin() * pedaling),
+        _ => Mat4::IDENTITY,
+    }
 }
 
 /// Extra rotation for a part, around its own origin (the joint).
@@ -289,20 +413,29 @@ fn pose(name: &str, stride: f32, swing: f32, time: f32) -> Mat4 {
     }
 }
 
-/// Draws every part of `model`, each lit per vertex. Parts come parents
-/// first, so one pass computes every part's final transform.
+/// Draws every part of `model`, each lit per vertex, and returns each
+/// part's final transform. Parts come parents first, so one pass computes
+/// them all.
 fn draw_model(
     model: &Model,
     outline: &Material,
     frame: &Mat4,
     light: Vec3,
     pose: impl Fn(&str) -> Mat4,
-) {
+) -> Vec<Mat4> {
     let mut globals: Vec<Mat4> = Vec::with_capacity(model.parts.len());
     for part in &model.parts {
         let parent = part.parent.map_or(*frame, |index| globals[index]);
         let global = parent * part.local * pose(&part.name);
         globals.push(global);
+        draw_part(part, &global, light, outline);
+    }
+    globals
+}
+
+fn draw_part(part: &Part, global: &Mat4, light: Vec3, outline: &Material) {
+    {
+        let global = *global;
         for primitive in &part.primitives {
             let vertices = primitive
                 .positions

@@ -154,9 +154,9 @@ fn merge(geometries: Vec<Geometry>) -> Geometry {
 // --------------------------------------------------------------------- head
 // Relative to the neck.
 
-const HEAD_CENTER: Vec3 = [0.0, 0.3, 0.0];
+pub const HEAD_CENTER: Vec3 = [0.0, 0.3, 0.0];
 /// The character's left is +X in glTF.
-const EYES: [(f64, f64); 2] = [(0.15, 0.33), (-0.15, 0.33)];
+pub const EYES: [(f64, f64); 2] = [(0.15, 0.33), (-0.15, 0.33)];
 const PUPIL_RADII: (f64, f64) = (0.062, 0.078);
 /// The ring around each eye: a little bigger than the pupil, same shape.
 const EYE_RING_RADII: (f64, f64) = (0.084, 0.104);
@@ -180,7 +180,7 @@ fn skull() -> Field {
     )
 }
 
-fn head() -> Field {
+pub fn head() -> Field {
     smooth_union(0.05, vec![skull(), ear(1.0, 0.0, 0.0), ear(-1.0, 0.0, 0.0)])
 }
 
@@ -325,8 +325,12 @@ fn flower_crown(head: &Field) -> Vec<(&'static str, Geometry)> {
 // --------------------------------------------------------------------- body
 // Relative to the feet.
 
+pub fn body() -> Field {
+    ellipsoid([0.0, 0.34, 0.0], [0.21, 0.25, 0.19])
+}
+
 fn body_pieces() -> Vec<(&'static str, Geometry)> {
-    let body = ellipsoid([0.0, 0.34, 0.0], [0.21, 0.25, 0.19]);
+    let body = body();
     let surface = mesh(
         &body,
         [-0.26, 0.04, -0.24],
@@ -341,22 +345,27 @@ fn body_pieces() -> Vec<(&'static str, Geometry)> {
 // Relative to the joint; limbs hang down -Y.
 
 /// Short, stubby legs: hip to sole is 0.21.
-fn leg_pieces() -> Vec<(&'static str, Geometry)> {
-    let leg = smooth_union(
+pub fn leg() -> Field {
+    smooth_union(
         0.05,
         vec![
             round_cone([0.0, 0.0, 0.0], [0.0, -0.11, 0.0], 0.075, 0.07),
             ellipsoid([0.0, -0.15, 0.035], [0.085, 0.06, 0.105]),
         ],
-    );
+    )
+}
+
+fn leg_pieces() -> Vec<(&'static str, Geometry)> {
+    let leg = leg();
     let surface = mesh(&leg, [-0.12, -0.24, -0.12], [0.12, 0.1, 0.18], STEP_SMALL);
     let regions = [(plane_below(-0.1), LIGHT_PINK)];
     vec![("painted", paint(&leg, surface, &regions, FUR))]
 }
 
 /// A tapered arm angled out from the body, ending in a flat paw held level,
-/// palm to the ground, whatever the arm's angle.
-fn arm_pieces(side: f64) -> Vec<(&'static str, Geometry)> {
+/// palm to the ground, whatever the arm's angle. Returns the arm and the
+/// paw's center.
+pub fn arm(side: f64) -> (Field, Vec3) {
     const TILT: f64 = 0.35;
     const LENGTH: f64 = 0.16;
     let upper = tilted(
@@ -368,7 +377,11 @@ fn arm_pieces(side: f64) -> Vec<(&'static str, Geometry)> {
     let wrist = [side * LENGTH * sin(TILT), -LENGTH * cos(TILT), 0.0];
     let paw_center = [wrist[0] + side * 0.01, wrist[1] - 0.03, 0.015];
     let paw = ellipsoid(paw_center, [0.075, 0.045, 0.082]);
-    let arm = smooth_union(0.04, vec![upper, paw]);
+    (smooth_union(0.04, vec![upper, paw]), paw_center)
+}
+
+fn arm_pieces(side: f64) -> Vec<(&'static str, Geometry)> {
+    let (arm, paw_center) = arm(side);
     let surface = mesh(&arm, [-0.2, -0.3, -0.12], [0.2, 0.1, 0.14], STEP_SMALL);
     // A level cuff, so the pink paw reads as flat and horizontal.
     let cuff = plane_below(paw_center[1] + 0.025);

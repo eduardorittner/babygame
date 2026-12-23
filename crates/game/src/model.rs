@@ -1,4 +1,6 @@
-//! The player model, loaded from glTF 2.0 (`assets/character.gltf`).
+//! The 3D models, loaded from glTF 2.0: the player (`assets/character.gltf`)
+//! and the items (`assets/items.gltf`, one root node per item, named after
+//! its key in `babygame_core::gear::ITEMS`).
 //!
 //! The files are embedded in the binary, so the game needs no extra
 //! download and works offline. The model is split into named parts with
@@ -9,14 +11,15 @@ use macroquad::prelude::*;
 
 const GLTF: &[u8] = include_bytes!("../../../assets/character.gltf");
 const BIN: &[u8] = include_bytes!("../../../assets/character.bin");
-const BIN_URI: &str = "character.bin";
+const ITEMS_GLTF: &[u8] = include_bytes!("../../../assets/items.gltf");
+const ITEMS_BIN: &[u8] = include_bytes!("../../../assets/items.bin");
 
 /// macroquad clamps a single draw call at 5000 indices.
 pub const PRIMITIVE_INDICES_MAX: usize = 4_999;
 /// The material of the painted body surfaces (see `xtask/src/character.rs`).
 const OUTLINED_MATERIAL: &str = "painted";
-/// Bounds the node walk; a character has a handful of parts.
-const NODES_MAX: usize = 64;
+/// Bounds the node walk: a handful of parts per model.
+const NODES_MAX: usize = 128;
 
 pub struct Primitive {
     pub positions: Vec<Vec3>,
@@ -47,18 +50,34 @@ impl Model {
     pub fn character() -> Model {
         // The asset is compiled in, so a broken one is a build bug, caught
         // by the test below before it can ship.
-        load(GLTF, BIN).expect("assets/character.gltf is valid")
+        load(GLTF, BIN, "character.bin").expect("assets/character.gltf is valid")
+    }
+
+    pub fn items() -> Model {
+        load(ITEMS_GLTF, ITEMS_BIN, "items.bin").expect("assets/items.gltf is valid")
+    }
+
+    /// The parts directly under the root node named `name`.
+    pub fn children_of<'a>(&'a self, name: &str) -> impl Iterator<Item = (usize, &'a Part)> {
+        let root = self
+            .parts
+            .iter()
+            .position(|part| part.parent.is_none() && part.name == name);
+        self.parts
+            .iter()
+            .enumerate()
+            .filter(move |(_, part)| root.is_some() && part.parent == root)
     }
 }
 
-pub fn load(gltf_bytes: &[u8], bin: &[u8]) -> Result<Model, String> {
+pub fn load(gltf_bytes: &[u8], bin: &[u8], bin_uri: &str) -> Result<Model, String> {
     let gltf = gltf::Gltf::from_slice(gltf_bytes).map_err(|error| error.to_string())?;
     for buffer in gltf.buffers() {
         match buffer.source() {
-            gltf::buffer::Source::Uri(BIN_URI) if buffer.length() == bin.len() => {}
+            gltf::buffer::Source::Uri(uri) if uri == bin_uri && buffer.length() == bin.len() => {}
             _ => {
                 return Err(format!(
-                    "buffer {} is not the embedded {BIN_URI}",
+                    "buffer {} is not the embedded {bin_uri}",
                     buffer.index()
                 ))
             }
@@ -193,6 +212,40 @@ mod tests {
 
     #[test]
     fn a_foreign_buffer_is_rejected() {
-        assert!(load(GLTF, &BIN[1..]).is_err());
+        assert!(load(GLTF, &BIN[1..], "character.bin").is_err());
+        assert!(load(GLTF, BIN, "items.bin").is_err());
+    }
+
+    /// Every item in the catalog has a model, worn items only name parts
+    /// the character has, and vehicles have wheels and a seat.
+    #[test]
+    fn every_item_has_a_model() {
+        use babygame_core::gear::ITEMS;
+        use babygame_core::ItemKind;
+        let character = Model::character();
+        let items = Model::items();
+        for item in &ITEMS {
+            let parts: Vec<&Part> = items.children_of(item.key).map(|(_, part)| part).collect();
+            assert!(!parts.is_empty(), "no model for {}", item.key);
+            for part in &parts {
+                for primitive in &part.primitives {
+                    assert!(primitive.indices.len() <= PRIMITIVE_INDICES_MAX);
+                    assert_eq!(primitive.colors.len(), primitive.positions.len());
+                }
+            }
+            if item.kind == ItemKind::Vehicle {
+                assert!(parts.iter().any(|part| part.name == "seat"), "{}", item.key);
+                assert!(parts.iter().any(|part| part.name.starts_with("wheel")));
+            } else {
+                for part in &parts {
+                    assert!(
+                        character.parts.iter().any(|c| c.name == part.name),
+                        "{} is worn on {}, which she does not have",
+                        item.key,
+                        part.name
+                    );
+                }
+            }
+        }
     }
 }

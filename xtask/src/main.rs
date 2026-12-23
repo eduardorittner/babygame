@@ -9,6 +9,7 @@
 
 mod assets;
 mod character;
+mod items;
 mod json;
 mod sdf;
 

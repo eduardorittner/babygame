@@ -25,11 +25,12 @@ crates/core/   babygame-core: the game. Deterministic, no dependencies, no float
   src/driver.rs    real frames -> fixed 60 Hz ticks, boot/load, autosave
   src/ports.rs     Clock, Entropy, InputSource, Storage: the only doors in
   src/quest.rs     quests, their limits and rewards
+  src/gear.rs      items (outfits, accessories, vehicles) and riding
   src/save.rs      fixed-size, versioned, checksummed save format
   tests/           golden-hash determinism tests + seeded fault simulation
 crates/game/   babygame: the platform shell. macroquad, touch, localStorage, drawing.
 assets/        3D models in glTF 2.0 (open format, see "Models" below)
-web/           index.html, storage and quest-menu plugins, PWA manifest, service worker, icons
+web/           index.html, storage, quest-menu and inventory plugins, PWA manifest, service worker, icons
 xtask/         cargo xtask assets: generates the models in assets/ from code
 scripts/       check.sh (all CI checks), build-web.sh (-> dist/), serve.sh (phone over Wi-Fi)
 ```
@@ -92,6 +93,14 @@ Models are **glTF 2.0**, the open standard for 3D assets. The `.gltf` file
 is readable JSON (nodes, materials, part names); the `.bin` next to it holds
 the geometry. The game embeds both at compile time, so there is no extra
 download.
+
+The items she wears and rides are in `assets/items.gltf`, designed in
+`xtask/src/items.rs`: one root node per item, named by its key in the
+core's catalog (`crates/core/src/gear.rs`). A worn item's children are
+named after the character part they follow (`body`, `arm_left`, `head`...)
+and move with it. A vehicle has a `frame` or `body`, `wheel_*` parts with
+their origins on the axles (the renderer spins them as she rides), and an
+empty `seat` node where she sits.
 
 The player model, `assets/character.gltf`, is a black kitten with pink
 markings and a flower crown. It is generated from code by
@@ -178,6 +187,24 @@ and it sends back actions (add, edit, complete, delete), which
 `crates/game/src/quests.rs` turns into core commands for `Driver::apply`.
 The desktop build has no menu, but it still keeps the quests in its save.
 
+## Items and vehicles
+
+Everything she owns is in the core (`crates/core/src/gear.rs`) and in the
+save: 6 outfits (one at a time), 5 accessories (one at a time) and 3
+vehicles. She has them all from the start. Only one vehicle is out at a
+time: summoning one parks it in front of her; she gets on when she is on
+the ground and close to it, and when she gets off it stays parked beside
+her. Each vehicle has its own top speed, acceleration and turning (the
+pink car is fastest but cannot jump; the bike and the scooter can hop).
+Riding is part of the simulation, so it is deterministic and covered by
+the golden hashes like walking.
+
+The inventory menu (`web/babygame_inventory.js`, `web/inventory.css`) works
+like the quest menu: Rust sends the items as JSON after every change, and
+the menu sends back actions, which `crates/game/src/inventory.rs` turns into
+core commands. It also shows the **Subir!** / **Descer** button when she can
+get on or is riding.
+
 ## Controls
 
 - **Phone:** the lower half of the screen is for walking: put a thumb
@@ -185,10 +212,16 @@ The desktop build has no menu, but it still keeps the quests in its save.
   turn it, drag up or down to tilt it, and pinch to zoom. Tap the top half,
   or put a second finger on the lower half, to jump. The camera also swings
   around behind you as you turn.
-- **Desktop:** arrows or WASD to walk, space to jump, Q and E to turn the
-  camera. Drag with the mouse to turn and tilt it, and scroll to zoom.
+- **Desktop:** arrows or WASD to walk, space to jump, F to get on or off
+  a vehicle, Q and E to turn the camera. Drag with the mouse to turn and tilt it, and scroll to zoom.
 - **Quests:** the scroll button in the top-right corner opens the quest list
   (**Missões**), and the number on it is how many are open. Tap **+ Nova
   missão** to add one, tap the circle next to a quest and then **Feito!** to
   complete it, or tap a quest to edit or delete it. Your bunnies
   (coelhinhas) show next to the button.
+- **Inventory:** the bow button next to it opens the **Inventário**, with
+  tabs for outfits (**Roupinhas**), accessories (**Acessórios**) and
+  vehicles (**Veículos**). Tap **Usar** / **Tirar** to put something on or
+  take it off, and **Chamar** to bring a vehicle. Then tap **Subir!** in the
+  lower right corner to get on, steer with the joystick as when walking, and
+  tap **Descer** to get off.

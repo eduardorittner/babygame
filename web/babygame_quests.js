@@ -412,7 +412,8 @@
     const isOpen = view !== "closed";
     panel.classList.toggle("q-visible", isOpen);
     backdrop.classList.toggle("q-visible", isOpen);
-    hud.hidden = isOpen;
+    // Any open menu hides the HUD (see quests.css).
+    document.body.classList.toggle("q-open-quests", isOpen);
     listView.hidden = view !== "list";
     form.hidden = view !== "form";
     if (view === "list") {
@@ -531,6 +532,10 @@
   function isOpen() {
     return view === "closed" ? 0 : 1;
   }
+
+  // Shared with the inventory menu (babygame_inventory.js), which puts its
+  // button in the same HUD and uses the same look.
+  window.babygameUi = { element, bunny, sparkles, burst, showToast, hud, openButton };
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", mount);

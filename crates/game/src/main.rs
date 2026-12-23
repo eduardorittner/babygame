@@ -2,6 +2,7 @@
 //! the touch screen, `localStorage`, and the renderer. It holds no game
 //! rules; those are in `babygame-core`, which is tested natively and in wasm.
 
+mod inventory;
 mod model;
 mod platform;
 mod quests;
@@ -41,9 +42,13 @@ async fn main() {
     let mut animation = render::Animation::default();
     let mut driver = Driver::boot(&mut storage, &mut entropy);
     let mut quest_menu = quests::QuestMenu::new(&driver);
+    let mut inventory_menu = inventory::InventoryMenu::new(&driver);
     loop {
         quest_menu.update(&mut driver, &mut storage);
-        let frame = if quest_menu.is_open() {
+        if inventory_menu.update(&mut driver, &mut storage).mount {
+            input.request_mount();
+        }
+        let frame = if quest_menu.is_open() || inventory_menu.is_open() {
             // The menu covers the game: she stands still, and a thumb that
             // was on the joystick when the menu opened lets go of it.
             input.release();
@@ -51,6 +56,7 @@ async fn main() {
         } else {
             driver.frame(&mut clock, &mut input, &mut storage)
         };
+        inventory_menu.sync_mount_button(driver.world());
         render::draw(&scene, &mut animation, &driver, &frame, &input);
         next_frame().await;
     }

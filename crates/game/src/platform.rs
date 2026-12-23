@@ -90,8 +90,8 @@ const KEY_TURN_RADIANS_PER_SECOND: f32 = 2.0;
 /// One step of the mouse wheel zooms by this factor.
 const WHEEL_ZOOM: f32 = 1.1;
 
-/// Keyboard (arrows / WASD + space, Q / E to turn, mouse drag and wheel for
-/// the camera) and touch: the lower half of the screen is a joystick, the
+/// Keyboard (arrows / WASD + space, Q / E to turn, F to get on or off a
+/// vehicle, mouse drag and wheel for the camera) and touch: the lower half of the screen is a joystick, the
 /// top half moves the camera (drag to turn and tilt, pinch to zoom), and a
 /// tap on the top half, or a second finger on the lower half, jumps.
 pub struct DeviceInput {
@@ -107,6 +107,8 @@ pub struct DeviceInput {
     turn_unsent: f32,
     mouse_last: Option<Vec2>,
     view: View,
+    /// The mount button was tapped since the last poll.
+    mount_requested: bool,
 }
 
 impl DeviceInput {
@@ -122,6 +124,7 @@ impl DeviceInput {
             turn_unsent: 0.0,
             mouse_last: None,
             view: View::START,
+            mount_requested: false,
         }
     }
 
@@ -133,6 +136,11 @@ impl DeviceInput {
         self.camera_touches.clear();
         self.pinch_last = None;
         self.mouse_last = None;
+    }
+
+    /// Gets on or off a vehicle at the next poll (the menu's button).
+    pub fn request_mount(&mut self) {
+        self.mount_requested = true;
     }
 
     pub fn joystick(&self) -> Option<Joystick> {
@@ -325,6 +333,7 @@ impl InputSource for DeviceInput {
         // The camera looks toward -z, so "up" on the screen is -z.
         let (x, z) = self.joystick_axes().unwrap_or_else(keyboard_axes);
         let turn = self.take_turn();
-        Input::clamped(x, z, turn, jump_touch || jump_key, false)
+        let mount = std::mem::take(&mut self.mount_requested) || is_key_pressed(KeyCode::F);
+        Input::clamped(x, z, turn, jump_touch || jump_key, mount)
     }
 }

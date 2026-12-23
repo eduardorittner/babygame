@@ -1,6 +1,7 @@
-//! `cargo xtask assets`: writes `assets/character.gltf` and
-//! `assets/character.bin`, the player model, generated from code (see
-//! `character.rs`).
+//! `cargo xtask assets`: writes the 3D models in `assets/`, generated from
+//! code: `character.gltf` (the player, see `character.rs`) and
+//! `items.gltf` (outfits, accessories and vehicles, see `items.rs`), each
+//! with its `.bin`.
 //!
 //! The output is byte-for-byte reproducible on every machine. With
 //! `--check`, which `./scripts/check.sh` runs, nothing is written and it
@@ -9,9 +10,10 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use crate::character;
+use crate::character::{self, Part};
+use crate::items;
 use crate::json::Json;
-use crate::sdf::Geometry;
+use crate::sdf::{Color, Geometry};
 
 /// macroquad draws at most 4999 indices per call; bigger meshes are split.
 const INDICES_PER_PRIMITIVE_MAX: usize = 4998;
@@ -22,15 +24,20 @@ const UNSIGNED_BYTE: u64 = 5121;
 const UNSIGNED_SHORT: u64 = 5123;
 const FLOAT: u64 = 5126;
 
-const BIN_NAME: &str = "character.bin";
-
 /// Generates the assets; with `check`, only compares them with the files.
 pub fn run(workspace: &Path, check: bool) -> ExitCode {
     let assets = workspace.join("assets");
-    let (gltf, bin) = build();
+    let (character_gltf, character_bin) = build(
+        &character::MATERIALS,
+        vec![("character", character::parts())],
+        "character",
+    );
+    let (items_gltf, items_bin) = build(&items::MATERIALS, items::models(), "items");
     let outputs = [
-        (assets.join("character.gltf"), gltf),
-        (assets.join(BIN_NAME), bin),
+        (assets.join("character.gltf"), character_gltf),
+        (assets.join("character.bin"), character_bin),
+        (assets.join("items.gltf"), items_gltf),
+        (assets.join("items.bin"), items_bin),
     ];
     if check {
         let mut stale = false;
@@ -123,16 +130,111 @@ fn floats(values: &[[f64; 3]]) -> Vec<u8> {
         .collect()
 }
 
-fn build() -> (Vec<u8>, Vec<u8>) {
-    let materials = character::MATERIALS;
+/// One glTF document holding `models`: each is a root node named after
+/// it, whose children are its parts. A part without pieces is an empty
+/// node, a marker (a vehicle's seat). The buffer is `<name>.bin`.
+fn build(
+    materials: &[(&str, Color)],
+    models: Vec<(&str, Vec<Part>)>,
+    name: &str,
+) -> (Vec<u8>, Vec<u8>) {
+    let bin_name = format!("{name}.bin");
     let mut writer = Writer {
         blob: Vec::new(),
         views: Vec::new(),
         accessors: Vec::new(),
     };
     let mut meshes = Vec::new();
-    let mut nodes = Vec::new();
-    for part in character::parts() {
+    let mut nodes: Vec<Json> = Vec::new();
+    let mut roots = Vec::new();
+    for (model, parts) in models {
+        let root = nodes.len();
+        roots.push(root);
+        // Filled in below, once the children's indices are known.
+        nodes.push(Json::Bool(false));
+        for part in parts {
+            nodes.push(part_node(&mut writer, &mut meshes, materials, part));
+        }
+        nodes[root] = Json::object([
+            ("name", Json::string(model)),
+            (
+                "children",
+                Json::Array(
+                    (root as u64 + 1..nodes.len() as u64)
+                        .map(Json::Int)
+                        .collect(),
+                ),
+            ),
+        ]);
+    }
+    let materials: Vec<Json> = materials
+        .iter()
+        .map(|&(name, color)| {
+            let mut base: Vec<Json> = color.iter().map(|&v| Json::f64(v)).collect();
+            base.push(Json::f64(1.0));
+            Json::object([
+                ("name", Json::string(name)),
+                (
+                    "pbrMetallicRoughness",
+                    Json::object([
+                        ("baseColorFactor", Json::Array(base)),
+                        ("metallicFactor", Json::f64(0.0)),
+                        ("roughnessFactor", Json::f64(0.8)),
+                    ]),
+                ),
+            ])
+        })
+        .collect();
+    let document = Json::object([
+        (
+            "asset",
+            Json::object([
+                ("version", Json::string("2.0")),
+                ("generator", Json::string("babygame cargo xtask assets")),
+            ]),
+        ),
+        ("scene", Json::Int(0)),
+        (
+            "scenes",
+            Json::Array(vec![Json::object([
+                ("name", Json::string(name)),
+                (
+                    "nodes",
+                    Json::Array(roots.iter().map(|&i| Json::Int(i as u64)).collect()),
+                ),
+            ])]),
+        ),
+        ("nodes", Json::Array(nodes)),
+        ("meshes", Json::Array(meshes)),
+        ("materials", Json::Array(materials)),
+        ("accessors", Json::Array(writer.accessors)),
+        ("bufferViews", Json::Array(writer.views)),
+        (
+            "buffers",
+            Json::Array(vec![Json::object([
+                ("uri", Json::string(&bin_name)),
+                ("byteLength", Json::Int(writer.blob.len() as u64)),
+            ])]),
+        ),
+    ]);
+    (document.pretty().into_bytes(), writer.blob)
+}
+
+/// Writes a part's mesh, if it has pieces, and returns its node.
+fn part_node(
+    writer: &mut Writer,
+    meshes: &mut Vec<Json>,
+    materials: &[(&str, Color)],
+    part: Part,
+) -> Json {
+    let translation = (
+        "translation",
+        Json::Array(part.translation.iter().map(|&v| Json::f64(v)).collect()),
+    );
+    if part.pieces.is_empty() {
+        return Json::object([("name", Json::string(part.name)), translation]);
+    }
+    {
         let mut primitives = Vec::new();
         for (material, geometry) in part.pieces {
             for piece in split(geometry) {
@@ -227,71 +329,10 @@ fn build() -> (Vec<u8>, Vec<u8>) {
             ("name", Json::string(part.name)),
             ("primitives", Json::Array(primitives)),
         ]));
-        nodes.push(Json::object([
-            ("name", Json::string(part.name)),
-            ("mesh", Json::Int(meshes.len() as u64 - 1)),
-            (
-                "translation",
-                Json::Array(part.translation.iter().map(|&v| Json::f64(v)).collect()),
-            ),
-        ]));
     }
-    let root = Json::object([
-        ("name", Json::string("character")),
-        (
-            "children",
-            Json::Array((1..=nodes.len() as u64).map(Json::Int).collect()),
-        ),
-    ]);
-    let materials = materials
-        .iter()
-        .map(|&(name, color)| {
-            let mut base: Vec<Json> = color.iter().map(|&v| Json::f64(v)).collect();
-            base.push(Json::f64(1.0));
-            Json::object([
-                ("name", Json::string(name)),
-                (
-                    "pbrMetallicRoughness",
-                    Json::object([
-                        ("baseColorFactor", Json::Array(base)),
-                        ("metallicFactor", Json::f64(0.0)),
-                        ("roughnessFactor", Json::f64(0.8)),
-                    ]),
-                ),
-            ])
-        })
-        .collect();
-    let document = Json::object([
-        (
-            "asset",
-            Json::object([
-                ("version", Json::string("2.0")),
-                ("generator", Json::string("babygame cargo xtask assets")),
-            ]),
-        ),
-        ("scene", Json::Int(0)),
-        (
-            "scenes",
-            Json::Array(vec![Json::object([
-                ("name", Json::string("character")),
-                ("nodes", Json::Array(vec![Json::Int(0)])),
-            ])]),
-        ),
-        (
-            "nodes",
-            Json::Array(std::iter::once(root).chain(nodes).collect()),
-        ),
-        ("meshes", Json::Array(meshes)),
-        ("materials", Json::Array(materials)),
-        ("accessors", Json::Array(writer.accessors)),
-        ("bufferViews", Json::Array(writer.views)),
-        (
-            "buffers",
-            Json::Array(vec![Json::object([
-                ("uri", Json::string(BIN_NAME)),
-                ("byteLength", Json::Int(writer.blob.len() as u64)),
-            ])]),
-        ),
-    ]);
-    (document.pretty().into_bytes(), writer.blob)
+    Json::object([
+        ("name", Json::string(part.name)),
+        ("mesh", Json::Int(meshes.len() as u64 - 1)),
+        translation,
+    ])
 }
