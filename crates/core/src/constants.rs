@@ -37,6 +37,13 @@ pub const PLAYER_STEP_ANGLE: i32 =
 /// direction: each tick it becomes `forward * WEIGHT + walk`, normalized.
 /// 40 gives a turn rate of about 86 degrees per second when walking sideways.
 pub const CAMERA_FOLLOW_WEIGHT: i32 = 40;
+/// `Input::turn` units in one radian.
+pub const CAMERA_TURN_UNITS_PER_RADIAN: i32 = 100;
+/// The most the camera turns in one tick, in turn units: 0.2 rad, about
+/// 690 degrees per second, so even a fast swipe catches up within a blink.
+pub const CAMERA_TURN_PER_TICK_MAX: i32 = 20;
+/// Turn the driver holds for the next ticks, at most: one full turn.
+pub const CAMERA_TURN_PENDING_MAX: i32 = 628;
 
 pub const PLAYER_JUMP_VELOCITY_MU_PER_TICK: i32 = 120;
 pub const GRAVITY_MU_PER_TICK: i32 = 6;
@@ -71,6 +78,8 @@ const _: () = assert!(TICK_DURATION_US * TICKS_PER_SECOND as u64 >= 1_000_000);
 const _: () = assert!(FRAME_ELAPSED_MAX_US / TICK_DURATION_US <= TICKS_PER_FRAME_MAX as u64);
 const _: () = assert!(PLAYER_STEP_ANGLE > 0 && PLAYER_STEP_ANGLE < ONE / 100);
 const _: () = assert!(CAMERA_FOLLOW_WEIGHT > 1 && CAMERA_FOLLOW_WEIGHT < 64);
+const _: () = assert!(CAMERA_TURN_PER_TICK_MAX <= INPUT_AXIS_MAX as i32);
+const _: () = assert!(CAMERA_TURN_PENDING_MAX >= INPUT_AXIS_MAX as i32);
 const _: () = assert!(GRAVITY_MU_PER_TICK > 0);
 const _: () = assert!(PLAYER_JUMP_VELOCITY_MU_PER_TICK % GRAVITY_MU_PER_TICK == 0);
 const _: () = assert!(PLAYER_ALTITUDE_MAX_MU < PLANET_RADIUS_MU);

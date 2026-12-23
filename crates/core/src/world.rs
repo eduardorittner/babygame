@@ -19,10 +19,10 @@ pub struct Player {
     /// Unit vector along the surface: where the camera looks.
     /// Always perpendicular to `position`.
     pub forward: Vec3,
-    /// The last walking direction, in camera terms (x right, z toward the
-    /// camera), as stick percentages. Only the character model uses it.
-    pub facing_x: i8,
-    pub facing_z: i8,
+    /// Unit vector along the surface: the last walking direction. Kept in
+    /// world terms, not camera terms, so turning the camera does not turn
+    /// her. Only the character model uses it.
+    pub facing: Vec3,
     pub altitude_mu: i32,
     pub velocity_up_mu_per_tick: i32,
     pub grounded: bool,
@@ -70,8 +70,7 @@ impl World {
             player: Player {
                 position,
                 forward,
-                facing_x: 0,
-                facing_z: -INPUT_AXIS_MAX,
+                facing: forward,
                 altitude_mu: 0,
                 velocity_up_mu_per_tick: 0,
                 grounded: true,
@@ -95,6 +94,7 @@ impl World {
         self.player.position_prev = self.player.position;
         self.player.forward_prev = self.player.forward;
         self.player.altitude_prev_mu = self.player.altitude_mu;
+        self.player_turn(input.turn);
         self.player_walk(input);
         let events = self.player_jump_and_fall(input);
         self.tick += 1;
@@ -103,6 +103,27 @@ impl World {
         assert_eq!(self.tick, tick_before + 1);
         assert!(self.distance_walked_mu >= distance_before);
         events
+    }
+
+    /// Turns the camera (and so the meaning of the stick) about the player's
+    /// up axis: forward becomes `forward + right * turn / 100`, normalized,
+    /// a turn of atan(turn / 100) radians. That is within 1.3% of
+    /// turn / 100 for the per-tick amounts the driver sends.
+    fn player_turn(&mut self, turn: i8) {
+        if turn == 0 {
+            return;
+        }
+        let player = &mut self.player;
+        let forward = player.forward;
+        let right = forward.cross(player.position).normalize();
+        let units = i64::from(CAMERA_TURN_UNITS_PER_RADIAN);
+        let turn = i64::from(turn);
+        let turned = Vec3 {
+            x: ((i64::from(forward.x) * units + i64::from(right.x) * turn) / units) as i32,
+            y: ((i64::from(forward.y) * units + i64::from(right.y) * turn) / units) as i32,
+            z: ((i64::from(forward.z) * units + i64::from(right.z) * turn) / units) as i32,
+        };
+        player.forward = turned.tangent_to(player.position);
     }
 
     fn player_walk(&mut self, input: Input) {
@@ -146,9 +167,8 @@ impl World {
                 as i32,
         };
         player.forward = follow.tangent_to(position);
+        player.facing = walk.tangent_to(position);
         player.position = position;
-        player.facing_x = input.move_x;
-        player.facing_z = input.move_z;
 
         let distance_mu = i64::from(PLAYER_SPEED_MU_PER_TICK) * tilt / axis_max;
         self.distance_walked_mu = self.distance_walked_mu.saturating_add(distance_mu as u64);
@@ -189,12 +209,11 @@ impl World {
         if !player.forward.is_orthogonal_to(player.position) {
             return Err("camera forward does not lie along the surface");
         }
-        let axis_max = INPUT_AXIS_MAX.unsigned_abs();
-        if player.facing_x.unsigned_abs() > axis_max || player.facing_z.unsigned_abs() > axis_max {
-            return Err("facing outside the stick range");
+        if !player.facing.is_unit() {
+            return Err("facing is not a unit vector");
         }
-        if player.facing_x == 0 && player.facing_z == 0 {
-            return Err("facing has no direction");
+        if !player.facing.is_orthogonal_to(player.position) {
+            return Err("facing does not lie along the surface");
         }
         if player.altitude_mu < 0 || player.altitude_mu > PLAYER_ALTITUDE_MAX_MU {
             return Err("altitude outside the possible range");
@@ -257,7 +276,7 @@ mod tests {
     const FORWARD: Input = Input {
         move_x: 0,
         move_z: -100,
-        jump: false,
+        ..Input::IDLE
     };
 
     #[test]
@@ -291,13 +310,64 @@ mod tests {
     }
 
     #[test]
+    fn turning_the_camera_does_not_turn_her() {
+        let mut world = World::new(6);
+        world.tick(Input {
+            move_x: 100,
+            ..Input::IDLE
+        });
+        let facing = world.player.facing;
+        let forward = world.player.forward;
+        let turn = Input {
+            turn: 10,
+            ..Input::IDLE
+        };
+        for _ in 0..20 {
+            world.tick(turn);
+        }
+        assert_eq!(world.player.facing, facing);
+        assert_eq!(world.player.position, world.player.position_prev);
+        // Twenty turns of atan(0.1) are 1.99 radians: past a right angle.
+        assert!(forward.dot(world.player.forward) < 0);
+        // Turning back the same amount comes back to the same view.
+        for _ in 0..20 {
+            world.tick(Input {
+                turn: -10,
+                ..Input::IDLE
+            });
+        }
+        let cos = forward.dot(world.player.forward) / i64::from(ONE);
+        assert!(
+            cos > i64::from(ONE) - i64::from(ONE) / 1_000_000,
+            "cos {cos}"
+        );
+        assert_eq!(world.player.facing, facing);
+    }
+
+    #[test]
+    fn a_turn_to_the_right_then_up_walks_right() {
+        let mut world = World::new(7);
+        let right_before = world.player.forward.cross(world.player.position);
+        for _ in 0..16 {
+            world.tick(Input {
+                turn: 10,
+                ..Input::IDLE
+            });
+        }
+        // 16 * atan(0.1) is about 91 degrees: forward now points right.
+        world.tick(FORWARD);
+        let along_right = world.player.facing.dot(right_before) / i64::from(ONE);
+        assert!(along_right > i64::from(ONE) * 99 / 100, "{along_right}");
+    }
+
+    #[test]
     fn holding_sideways_walks_in_a_circle() {
         let mut world = World::new(3);
         let start = world.player.position;
         let sideways = Input {
             move_x: 100,
             move_z: 0,
-            jump: false,
+            ..Input::IDLE
         };
         let mut closest_mu = i64::MAX;
         for tick in 0..TICKS_PER_SECOND * 10 {
@@ -320,12 +390,12 @@ mod tests {
         straight.tick(Input {
             move_x: 100,
             move_z: 0,
-            jump: false,
+            ..Input::IDLE
         });
         diagonal.tick(Input {
             move_x: 100,
             move_z: -100,
-            jump: false,
+            ..Input::IDLE
         });
         let straight_mu = surface_chord_mu(straight.player.position, start);
         let diagonal_mu = surface_chord_mu(diagonal.player.position, start);

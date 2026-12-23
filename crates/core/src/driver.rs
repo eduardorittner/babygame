@@ -50,6 +50,10 @@ pub struct Driver {
     ticks_since_save: u32,
     /// A jump pressed during a frame that ran zero ticks must not be lost.
     jump_latched: bool,
+    /// Camera turn not yet applied, in turn units. A swipe arrives as one
+    /// big amount; it is applied a little per tick so the view sweeps
+    /// instead of jumping, and none of it is lost to a frame with no ticks.
+    turn_pending: i32,
     stats: DriverStats,
 }
 
@@ -75,6 +79,7 @@ impl Driver {
             accumulator_us: 0,
             ticks_since_save: 0,
             jump_latched: false,
+            turn_pending: 0,
             stats: DriverStats::default(),
         }
     }
@@ -88,12 +93,19 @@ impl Driver {
         let input = input_source.poll();
         input.assert_valid();
         self.jump_latched |= input.jump;
+        self.turn_pending = (self.turn_pending + i32::from(input.turn))
+            .clamp(-CAMERA_TURN_PENDING_MAX, CAMERA_TURN_PENDING_MAX);
 
         self.accumulator_us += self.elapsed_us(clock.now_us());
         let mut frame = Frame::default();
         while self.accumulator_us >= TICK_DURATION_US && frame.ticks < TICKS_PER_FRAME_MAX {
             self.accumulator_us -= TICK_DURATION_US;
+            let turn = self
+                .turn_pending
+                .clamp(-CAMERA_TURN_PER_TICK_MAX, CAMERA_TURN_PER_TICK_MAX);
+            self.turn_pending -= turn;
             let events = self.world.tick(Input {
+                turn: turn as i8,
                 jump: self.jump_latched,
                 ..input
             });

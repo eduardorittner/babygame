@@ -9,10 +9,8 @@ use macroquad::prelude::*;
 use crate::model::Model;
 use crate::platform::DeviceInput;
 
-// A high, bird's-eye camera: about 55 degrees down and 11 units away, so
-// she is small and more of the planet around her shows.
-const CAMERA_HEIGHT: f32 = 9.0;
-const CAMERA_BACK: f32 = 6.5;
+/// The camera aims a little ahead of her, so more of where she is going
+/// shows. Its distance and angle come from `View`.
 const CAMERA_LOOK_AHEAD: f32 = 1.0;
 
 const SKY: Color = Color::new(0.80, 0.88, 0.98, 1.0);
@@ -219,9 +217,13 @@ pub fn draw(
     let alpha = frame.alpha_permille as f32 / 1000.0;
     let view = player_frame(world, alpha);
 
+    let framing = input.view();
+    let height = framing.pitch.sin() * framing.distance;
+    let back = framing.pitch.cos() * framing.distance;
+
     clear_background(SKY);
     set_camera(&Camera3D {
-        position: view.feet + view.up * CAMERA_HEIGHT - view.forward * CAMERA_BACK,
+        position: view.feet + view.up * height - view.forward * back,
         target: view.feet + view.up * 0.5 + view.forward * CAMERA_LOOK_AHEAD,
         up: view.up,
         ..Default::default()
@@ -241,8 +243,8 @@ pub fn draw(
 
 fn draw_character(scene: &Scene, world: &World, view: &Frame3, light: Vec3, swing: f32) {
     let player = &world.player;
-    let facing = (view.forward * -(player.facing_z as f32) + view.right * player.facing_x as f32)
-        .normalize();
+    let facing = direction(player.facing);
+    let facing = (facing - view.up * facing.dot(view.up)).normalize();
     // Local coordinates follow glTF: x to the character's left, y up,
     // z forward. up x facing gives a proper rotation (no mirroring).
     let side = view.up.cross(facing);

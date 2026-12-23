@@ -1,9 +1,9 @@
 //! Save format: fixed size, little-endian, versioned, checksummed.
 //!
-//! Layout (version 3):
+//! Layout (version 4):
 //!   magic "BBYG" | version u16 | tick u64 | prng u64
 //!   | position x,y,z i32 | forward x,y,z i32
-//!   | facing x,z i8 | altitude i32 | velocity_up i32 | grounded u8
+//!   | facing x,y,z i32 | altitude i32 | velocity_up i32 | grounded u8
 //!   | distance_walked u64
 //!   | coins u64 | quests_completed u32 | next_quest_id u32 | quest_count u8
 //!   | QUESTS_MAX quest records: id u32 | stars u8 | title_length u8
@@ -16,26 +16,32 @@
 //! so a save is the world's canonical encoding and its hash is the world's
 //! state hash.
 //!
-//! Version 2 (before quests: the same layout up to distance_walked, then the
-//! checksum) still loads, with an empty quest log. Version 1 (the gem arena)
-//! is rejected: those saves start a new game.
+//! Version 3 (before the camera could turn) stored facing as the stick
+//! direction relative to the camera, `facing x,z i8`, in place of the
+//! facing vector; it still loads, and the facing is turned into a vector.
+//! Version 2 (before quests: the version 3 layout up to distance_walked,
+//! then the checksum) still loads too, with an empty quest log. Version 1
+//! (the gem arena) is rejected: those saves start a new game.
 
-use crate::constants::{QUESTS_MAX, QUEST_TITLE_BYTES_MAX, SAVE_BYTES_MAX};
-use crate::fixed::Vec3;
+use crate::constants::{INPUT_AXIS_MAX, QUESTS_MAX, QUEST_TITLE_BYTES_MAX, SAVE_BYTES_MAX};
+use crate::fixed::{normalize_wide, Vec3};
 use crate::hash::fnv1a_32;
 use crate::prng::Prng;
 use crate::quest::{Quest, QuestId, QuestLog, QuestTitle, Stars};
 use crate::world::{Player, World};
 
 pub const SAVE_MAGIC: [u8; 4] = *b"BBYG";
-pub const SAVE_VERSION: u16 = 3;
+pub const SAVE_VERSION: u16 = 4;
 const HEADER_BYTES: usize = 4 + 2;
-const WORLD_BYTES: usize = 8 + 8 + 12 + 12 + 2 + 4 + 4 + 1 + 8;
+const WORLD_BYTES: usize = 8 + 8 + 12 + 12 + 12 + 4 + 4 + 1 + 8;
+/// Versions 2 and 3 stored facing in 2 bytes instead of 12.
+const WORLD_BYTES_V3: usize = WORLD_BYTES - 10;
 const QUEST_RECORD_BYTES: usize = 4 + 1 + 1 + QUEST_TITLE_BYTES_MAX;
 const QUEST_LOG_BYTES: usize = 8 + 4 + 4 + 1 + QUESTS_MAX * QUEST_RECORD_BYTES;
 const CHECKSUM_BYTES: usize = 4;
 pub const SAVE_BYTES: usize = HEADER_BYTES + WORLD_BYTES + QUEST_LOG_BYTES + CHECKSUM_BYTES;
-const SAVE_BYTES_V2: usize = HEADER_BYTES + WORLD_BYTES + CHECKSUM_BYTES;
+const SAVE_BYTES_V3: usize = HEADER_BYTES + WORLD_BYTES_V3 + QUEST_LOG_BYTES + CHECKSUM_BYTES;
+const SAVE_BYTES_V2: usize = HEADER_BYTES + WORLD_BYTES_V3 + CHECKSUM_BYTES;
 const _: () = assert!(SAVE_BYTES <= SAVE_BYTES_MAX);
 const _: () = assert!(SAVE_BYTES_V2 == 69);
 
@@ -63,7 +69,7 @@ pub fn encode(world: &World) -> [u8; SAVE_BYTES] {
     writer.bytes(&world.prng.state().to_le_bytes());
     writer.vec3(player.position);
     writer.vec3(player.forward);
-    writer.bytes(&[player.facing_x as u8, player.facing_z as u8]);
+    writer.vec3(player.facing);
     writer.bytes(&player.altitude_mu.to_le_bytes());
     writer.bytes(&player.velocity_up_mu_per_tick.to_le_bytes());
     writer.bytes(&[u8::from(player.grounded)]);
@@ -99,6 +105,7 @@ pub fn decode(bytes: &[u8]) -> Result<World, DecodeError> {
     let version = u16::from_le_bytes(reader.array());
     let length_expected = match version {
         2 => SAVE_BYTES_V2,
+        3 => SAVE_BYTES_V3,
         SAVE_VERSION => SAVE_BYTES,
         _ => return Err(DecodeError::Version),
     };
@@ -113,7 +120,12 @@ pub fn decode(bytes: &[u8]) -> Result<World, DecodeError> {
     let prng = Prng::new(u64::from_le_bytes(reader.array()));
     let position = reader.vec3();
     let forward = reader.vec3();
-    let [facing_x, facing_z] = reader.array::<2>();
+    let facing = if version == SAVE_VERSION {
+        reader.vec3()
+    } else {
+        let [x, z] = reader.array::<2>();
+        facing_from_stick(position, forward, x as i8, z as i8)?
+    };
     let altitude_mu = reader.i32();
     let velocity_up_mu_per_tick = reader.i32();
     let grounded = match reader.array::<1>()[0] {
@@ -135,8 +147,7 @@ pub fn decode(bytes: &[u8]) -> Result<World, DecodeError> {
         player: Player {
             position,
             forward,
-            facing_x: facing_x as i8,
-            facing_z: facing_z as i8,
+            facing,
             altitude_mu,
             velocity_up_mu_per_tick,
             grounded,
@@ -152,6 +163,32 @@ pub fn decode(bytes: &[u8]) -> Result<World, DecodeError> {
     // world that later trips an assertion.
     world.check().map_err(DecodeError::Invalid)?;
     Ok(world)
+}
+
+/// The world direction a version 2 or 3 facing meant: stick percentages,
+/// x to the camera's right and z toward the camera. Checks what it relies
+/// on first, so a bad old save is rejected instead of tripping an assert.
+fn facing_from_stick(position: Vec3, forward: Vec3, x: i8, z: i8) -> Result<Vec3, DecodeError> {
+    if !position.is_unit() || !forward.is_unit() || !forward.is_orthogonal_to(position) {
+        return Err(DecodeError::Invalid(
+            "old save with a broken position or camera",
+        ));
+    }
+    let axis_max = INPUT_AXIS_MAX.unsigned_abs();
+    if x.unsigned_abs() > axis_max || z.unsigned_abs() > axis_max || (x == 0 && z == 0) {
+        return Err(DecodeError::Invalid(
+            "old save facing outside the stick range",
+        ));
+    }
+    let right = forward.cross(position).normalize();
+    let (x, z) = (i64::from(x), i64::from(z));
+    let axis_max = i64::from(INPUT_AXIS_MAX);
+    let facing = normalize_wide(
+        (i64::from(forward.x) * -z + i64::from(right.x) * x) / axis_max,
+        (i64::from(forward.y) * -z + i64::from(right.y) * x) / axis_max,
+        (i64::from(forward.z) * -z + i64::from(right.z) * x) / axis_max,
+    );
+    Ok(facing.tangent_to(position))
 }
 
 struct Writer {
@@ -253,6 +290,7 @@ impl Reader<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::constants::ONE;
     use crate::input::Input;
     use crate::quest::QuestCommand;
 
@@ -263,6 +301,7 @@ mod tests {
             world.tick(Input {
                 move_x: 60,
                 move_z: -40,
+                turn: if tick < 100 { 3 } else { 0 },
                 jump,
             });
         }
@@ -308,18 +347,73 @@ mod tests {
         );
     }
 
+    /// Where facing starts in every layout.
+    const FACING_OFFSET: usize = HEADER_BYTES + 8 + 8 + 12 + 12;
+
+    /// `world` in the version 3 layout, facing the given stick direction.
+    fn encode_v3(world: &World, x: i8, z: i8) -> Vec<u8> {
+        let v4 = encode(world);
+        let mut v3 = Vec::with_capacity(SAVE_BYTES_V3);
+        v3.extend_from_slice(&v4[..FACING_OFFSET]);
+        v3.extend_from_slice(&[x as u8, z as u8]);
+        v3.extend_from_slice(&v4[FACING_OFFSET + 12..]);
+        v3[4..6].copy_from_slice(&3u16.to_le_bytes());
+        assert_eq!(v3.len(), SAVE_BYTES_V3);
+        reseal(&mut v3);
+        v3
+    }
+
+    fn assert_facing(world: &World, expected: Vec3) {
+        // cos of the angle between them, as a fraction of ONE: above 0.9999.
+        let cos = world.player.facing.dot(expected) / i64::from(ONE);
+        assert!(cos > i64::from(ONE) - i64::from(ONE) / 10_000, "cos {cos}");
+    }
+
+    #[test]
+    fn version_3_saves_load_with_their_quests_and_facing() {
+        let world = played_world();
+        let forward = world.player.forward;
+        let right = forward.cross(world.player.position).normalize();
+        let backward = Vec3 {
+            x: -forward.x,
+            y: -forward.y,
+            z: -forward.z,
+        };
+        let cases = [(0, -100, forward), (100, 0, right), (0, 50, backward)];
+        for (x, z, expected) in cases {
+            let loaded = decode(&encode_v3(&world, x, z)).expect("version 3 still loads");
+            assert_eq!(loaded.player.position, world.player.position);
+            assert_eq!(loaded.player.forward, world.player.forward);
+            assert_eq!(loaded.quests, world.quests);
+            assert_facing(&loaded, expected);
+            // And it saves as version 4 from then on.
+            let resaved = decode(&encode(&loaded)).expect("valid save");
+            assert_eq!(resaved.state_hash(), loaded.state_hash());
+        }
+        for (x, z) in [(0, 0), (-128, 0), (0, 101)] {
+            assert!(
+                matches!(
+                    decode(&encode_v3(&world, x, z)),
+                    Err(DecodeError::Invalid(_))
+                ),
+                "facing {x},{z} accepted"
+            );
+        }
+    }
+
     #[test]
     fn version_2_saves_load_with_no_quests() {
         let world = played_world();
-        let v3 = encode(&world);
+        let v3 = encode_v3(&world, 0, -100);
         // A version 2 save is the version 3 layout up to the quest log.
         let mut v2 = [0u8; SAVE_BYTES_V2];
-        v2[..HEADER_BYTES + WORLD_BYTES].copy_from_slice(&v3[..HEADER_BYTES + WORLD_BYTES]);
+        v2[..HEADER_BYTES + WORLD_BYTES_V3].copy_from_slice(&v3[..HEADER_BYTES + WORLD_BYTES_V3]);
         v2[4..6].copy_from_slice(&2u16.to_le_bytes());
         reseal(&mut v2);
         let loaded = decode(&v2).expect("version 2 still loads");
         assert_eq!(loaded.player.position, world.player.position);
         assert_eq!(loaded.distance_walked_mu, world.distance_walked_mu);
+        assert_facing(&loaded, world.player.forward);
         assert!(loaded.quests.is_empty());
         assert_eq!(loaded.quests.coins, 0);
     }

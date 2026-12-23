@@ -107,13 +107,21 @@ impl InputSource for SimInput {
             let max = i32::from(INPUT_AXIS_MAX);
             self.current.move_x = self.prng.range_inclusive(-max, max) as i8;
             self.current.move_z = self.prng.range_inclusive(-max, max) as i8;
+            // Now and then a swipe of the camera, held for a frame.
+            self.current.turn = if self.prng.chance(1, 4) {
+                self.prng.range_inclusive(-max, max) as i8
+            } else {
+                0
+            };
             self.hold_frames = self.prng.range_inclusive(1, 90) as u32;
         }
         self.hold_frames -= 1;
-        Input {
+        let input = Input {
             jump: self.prng.chance(1, 40),
             ..self.current
-        }
+        };
+        self.current.turn = 0;
+        input
     }
 }
 

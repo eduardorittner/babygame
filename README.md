@@ -174,9 +174,13 @@ The desktop build has no menu, but it still keeps the quests in its save.
 
 ## Controls
 
-- **Phone:** put a thumb on the left half of the screen and drag to walk.
-  Tap anywhere else to jump. The camera swings around behind you as you turn.
-- **Desktop:** arrows or WASD to walk, space to jump.
+- **Phone:** the lower half of the screen is for walking: put a thumb
+  anywhere on it and drag. The top half is for the camera: drag sideways to
+  turn it, drag up or down to tilt it, and pinch to zoom. Tap the top half,
+  or put a second finger on the lower half, to jump. The camera also swings
+  around behind you as you turn.
+- **Desktop:** arrows or WASD to walk, space to jump, Q and E to turn the
+  camera. Drag with the mouse to turn and tilt it, and scroll to zoom.
 - **Quests:** the scroll button in the top-right corner opens the quest list,
   and the number on it is how many are open. Tap **+ New quest** to add one,
   tap the circle next to a quest and then **Done!** to complete it, or tap a

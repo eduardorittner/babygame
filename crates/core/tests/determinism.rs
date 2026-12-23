@@ -17,14 +17,15 @@ const GOLDEN_SEED: u64 = 20_261_221;
 /// Ten minutes of play at 60 ticks per second.
 const GOLDEN_TICKS: u32 = 36_000;
 
-// Changed with save format v3 (the quest log): the state hash is the hash
-// of the save bytes, and every save now carries the (here empty) quest log.
-// The simulation itself did not change: the same runs encoded as version 2
-// still hash to the previous values, 0x282f_a625_3fca_6226 (world) and
-// 0x4942_f96a_0832_520f (driver), and the distance walked is the same.
-const GOLDEN_WORLD_HASH: u64 = 0xe801_80eb_a36b_09a4;
-const GOLDEN_WORLD_WALKED_MU: u64 = 1_773_660;
-const GOLDEN_DRIVER_HASH: u64 = 0x059d_d03d_dbc0_519a;
+// Changed with the turning camera (save format v4). Two reasons: the state
+// hash is the hash of the save bytes, and facing is now stored as a world
+// vector (12 bytes) instead of stick percentages (2 bytes); and the input
+// script now draws a camera turn too, which shifts every later draw. With
+// the turn draw replaced by 0 the run still walks exactly 1_773_660 mu, the
+// value before this change, so walking itself did not change.
+const GOLDEN_WORLD_HASH: u64 = 0xc4b6_3a44_caef_5375;
+const GOLDEN_WORLD_WALKED_MU: u64 = 1_769_640;
+const GOLDEN_DRIVER_HASH: u64 = 0x0687_b494_6e83_e371;
 
 /// Inputs straight from a PRNG, held for 20 ticks each.
 fn scripted_run(seed: u64, ticks: u32, world: World) -> World {
@@ -105,6 +106,7 @@ fn scripted_run_from(seed: u64, start: u32, end: u32, mut world: World) -> World
             input = Input::clamped(
                 prng.range_inclusive(-100, 100),
                 prng.range_inclusive(-100, 100),
+                prng.range_inclusive(-20, 20),
                 prng.chance(1, 4),
             );
         }
