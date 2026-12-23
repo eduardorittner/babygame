@@ -15,7 +15,7 @@
   // Must match QUEST_TITLE_BYTES_MAX in crates/core/src/constants.rs.
   const TITLE_BYTES_MAX = 80;
   const REWARDS = [10, 25, 50];
-  const IMPORTANCE = ["A little", "Important", "Very important"];
+  const IMPORTANCE = ["Tranquilo", "Importante", "Muito importante"];
   const CONFIRM_TIMEOUT_MS = 4000;
   const TOAST_MS = 2600;
 
@@ -121,7 +121,7 @@
   const badge = element("span", { class: "q-badge", "aria-hidden": "true" });
   const openButton = element(
     "button",
-    { class: "q-open q-wood", type: "button", "aria-label": "Quests", onclick: () => open("list") },
+    { class: "q-open q-wood", type: "button", "aria-label": "Missões", onclick: () => open("list") },
     [
       element("span", { class: "q-open-icon", "aria-hidden": "true", text: "📜" }),
       badge,
@@ -129,7 +129,7 @@
     ]
   );
   const hud = element("div", { class: "q-hud" }, [
-    element("div", { class: "q-coins q-paper", "aria-label": "Bunnies" }, [
+    element("div", { class: "q-coins q-paper", "aria-label": "Coelhinhas" }, [
       bunny(),
       coinsLabel,
     ]),
@@ -139,7 +139,7 @@
   const list = element("ul", { class: "q-list" });
   const empty = element("p", {
     class: "q-empty q-paper q-taped",
-    text: "No quests yet. Add something you want to get done, and earn bunnies for doing it.",
+    text: "Ainda não tem nenhuma missão, baby! Anota aqui algo que você quer fazer e ganha coelhinhas quando terminar.",
   });
   const panelCoins = element("p", { class: "q-summary q-paper" });
   const listView = element("div", { class: "q-view" }, [
@@ -149,7 +149,7 @@
     element("button", {
       class: "q-primary q-new",
       type: "button",
-      text: "+ New quest",
+      text: "+ Nova missão",
       onclick: () => openForm(null),
     }),
   ]);
@@ -160,7 +160,7 @@
     type: "text",
     autocomplete: "off",
     enterkeyhint: "done",
-    placeholder: "Do the dishes",
+    placeholder: "Lavar a louça",
   });
   const titleHint = element("p", { class: "q-hint", "aria-live": "polite" });
   const starButtons = [1, 2, 3].map((stars) =>
@@ -185,12 +185,12 @@
   const saveButton = element("button", {
     class: "q-primary",
     type: "submit",
-    text: "Add quest",
+    text: "Criar missão",
   });
   const deleteButton = element("button", {
     class: "q-danger",
     type: "button",
-    text: "Delete quest",
+    text: "Apagar missão",
     onclick: onDelete,
   });
   const formHeading = element("h3", { class: "q-form-heading" });
@@ -206,13 +206,13 @@
     },
     [
       formHeading,
-      element("label", { for: "q-title", class: "q-label", text: "What needs doing?" }),
+      element("label", { for: "q-title", class: "q-label", text: "O que tem pra fazer?" }),
       titleInput,
       titleHint,
-      element("p", { class: "q-label", id: "q-importance", text: "How important is it?" }),
+      element("p", { class: "q-label", id: "q-importance", text: "É importante?" }),
       element("div", { class: "q-star-choices", role: "radiogroup", "aria-labelledby": "q-importance" }, starButtons),
       element("div", { class: "q-form-buttons" }, [
-        element("button", { class: "q-secondary", type: "button", text: "Cancel", onclick: () => setView("list") }),
+        element("button", { class: "q-secondary", type: "button", text: "Deixa pra lá", onclick: () => setView("list") }),
         saveButton,
       ]),
       deleteButton,
@@ -233,12 +233,12 @@
         ])
       ),
       element("header", { class: "q-header" }, [
-        element("h2", { id: "q-heading", class: "q-paper", text: "Quests" }),
+        element("h2", { id: "q-heading", class: "q-paper", text: "Missões" }),
         ...sparkles([[4, 2, 16, 0], [150, 0, 12, 1.1], [168, 46, 10, 0.5], [92, 56, 9, 1.8]]),
         element("button", {
           class: "q-close",
           type: "button",
-          "aria-label": "Close",
+          "aria-label": "Fechar",
           text: "✕",
           onclick: close,
         }),
@@ -305,24 +305,24 @@
     const bytes = titleBytes();
     const tooLong = bytes > TITLE_BYTES_MAX;
     titleHint.textContent = tooLong
-      ? "That's too long. Try a shorter name."
+      ? "Eita, ficou grandão! Tenta um nome mais curtinho."
       : bytes > TITLE_BYTES_MAX - 15
-        ? TITLE_BYTES_MAX - bytes + " left"
+        ? "cabem mais " + (TITLE_BYTES_MAX - bytes)
         : "";
     titleHint.classList.toggle("q-hint-error", tooLong);
     saveButton.disabled = bytes === 0 || tooLong;
   }
 
   function renderForm() {
-    formHeading.textContent = editingId === null ? "New quest" : "Edit quest";
-    saveButton.textContent = editingId === null ? "Add quest" : "Save";
+    formHeading.textContent = editingId === null ? "Nova missão" : "Editar missão";
+    saveButton.textContent = editingId === null ? "Criar missão" : "Salvar";
     starButtons.forEach((button, index) => {
       const chosen = index + 1 === formStars;
       button.setAttribute("aria-checked", String(chosen));
       button.classList.toggle("q-chosen", chosen);
     });
     deleteButton.hidden = editingId === null;
-    deleteButton.textContent = deleteArmed ? "Tap again to delete" : "Delete quest";
+    deleteButton.textContent = deleteArmed ? "Toca de novo pra apagar" : "Apagar missão";
     renderTitleHint();
   }
 
@@ -340,7 +340,7 @@
           {
             class: "q-item-main",
             type: "button",
-            "aria-label": `Edit ${quest.title}, ${quest.stars} star${quest.stars > 1 ? "s" : ""}`,
+            "aria-label": `Editar ${quest.title}, ${quest.stars} estrela${quest.stars > 1 ? "s" : ""}`,
             onclick: () => openForm(quest.id),
           },
           [
@@ -358,18 +358,18 @@
                 {
                   class: "q-done",
                   type: "button",
-                  "aria-label": `Done! Plus ${quest.reward} bunnies`,
+                  "aria-label": `Feito! Mais ${quest.reward} coelhinhas`,
                   onclick: () => {
                     cancelConfirm();
                     send(OP_COMPLETE, quest.id, 0, "");
                   },
                 },
-                [`Done! +${quest.reward} `, bunny()]
+                [`Feito! +${quest.reward} `, bunny()]
               ),
               element("button", {
                 class: "q-not-yet",
                 type: "button",
-                text: "Not yet",
+                text: "Ainda não",
                 onclick: () => {
                   cancelConfirm();
                   render();
@@ -380,7 +380,7 @@
               element("button", {
                 class: "q-check",
                 type: "button",
-                "aria-label": `Complete ${quest.title}`,
+                "aria-label": `Terminar ${quest.title}`,
                 onclick: () => askConfirm(quest.id),
               }),
             ];
@@ -394,8 +394,10 @@
     empty.hidden = state.quests.length > 0;
     panelCoins.replaceChildren(
       bunny(),
-      ` ${state.coins} ${state.coins === 1 ? "bunny" : "bunnies"}` +
-        (state.completed > 0 ? ` · ${state.completed} quest${state.completed > 1 ? "s" : ""} done` : "")
+      ` ${state.coins} ${state.coins === 1 ? "coelhinha" : "coelhinhas"}` +
+        (state.completed > 0
+          ? ` · ${state.completed} ${state.completed > 1 ? "missões feitas" : "missão feita"}`
+          : "")
     );
   }
 
@@ -405,7 +407,7 @@
     badge.hidden = state.quests.length === 0;
     openButton.setAttribute(
       "aria-label",
-      `Quests, ${state.quests.length} open`
+      `Missões, ${state.quests.length} pra fazer`
     );
     const isOpen = view !== "closed";
     panel.classList.toggle("q-visible", isOpen);
@@ -491,14 +493,14 @@
       return;
     }
     if (!feedback.saved) {
-      showToast("Couldn't save on this device, so this may be lost when the game closes.");
+      showToast("Ops, não deu pra salvar nesse aparelho. Isso pode sumir quando o jogo fechar.");
       return;
     }
     if (feedback.kind === "completed") {
-      showToast(`Quest complete! +${feedback.reward} `, bunny());
+      showToast(`Arrasou, baby! +${feedback.reward} `, bunny());
       burst();
     } else if (feedback.kind === "added") {
-      showToast("Quest added");
+      showToast("Missão anotada!");
     }
   }
 

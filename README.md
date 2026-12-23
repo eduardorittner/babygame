@@ -11,6 +11,11 @@ WebAssembly, and hosted on GitHub Pages. Add it to the iPhone home screen and
 it runs full screen, like an app. It costs nothing to host and needs no App
 Store account.
 
+The game speaks Brazilian Portuguese, and it is cute and informal on
+purpose: quests are **missões**, bunnies are **coelhinhas**, and it calls
+the player "baby" ("Arrasou, baby!"). Keep new text in that voice, even
+where more precise wording exists.
+
 ## Layout
 
 ```
@@ -181,7 +186,8 @@ The desktop build has no menu, but it still keeps the quests in its save.
   around behind you as you turn.
 - **Desktop:** arrows or WASD to walk, space to jump, Q and E to turn the
   camera. Drag with the mouse to turn and tilt it, and scroll to zoom.
-- **Quests:** the scroll button in the top-right corner opens the quest list,
-  and the number on it is how many are open. Tap **+ New quest** to add one,
-  tap the circle next to a quest and then **Done!** to complete it, or tap a
-  quest to edit or delete it. Your bunnies show next to the button.
+- **Quests:** the scroll button in the top-right corner opens the quest list
+  (**Missões**), and the number on it is how many are open. Tap **+ Nova
+  missão** to add one, tap the circle next to a quest and then **Feito!** to
+  complete it, or tap a quest to edit or delete it. Your bunnies
+  (coelhinhas) show next to the button.

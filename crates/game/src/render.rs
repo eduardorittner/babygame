@@ -382,19 +382,36 @@ fn draw_hud(driver: &Driver, input: &DeviceInput) {
     let margin = font_size * 0.6;
 
     let note = match driver.boot_outcome() {
-        BootOutcome::SaveRejected(_) => Some("the save was damaged or old, so this is a new game"),
-        BootOutcome::StorageFailed => Some("progress cannot be saved on this browser"),
+        BootOutcome::SaveRejected(_) => {
+            Some("o save tava estragado ou velhinho, então começamos um jogo novo")
+        }
+        BootOutcome::StorageFailed => Some("esse navegador não deixa salvar o progresso"),
         BootOutcome::NewGame | BootOutcome::Loaded => None,
     };
     let note_ticks = u64::from(TICKS_PER_SECOND) * 5;
     if let (Some(note), true) = (note, world.tick < note_ticks) {
-        draw_text(
-            note,
-            margin,
-            margin + font_size * 0.6,
-            font_size * 0.6,
-            TEXT,
-        );
+        // Wrapped to stay clear of the bunny tag and the quest button in
+        // the top-right corner (about 160 points wide).
+        let size = font_size * 0.6;
+        let width_max = (screen_width() - margin - 170.0).max(120.0);
+        let mut lines: Vec<String> = Vec::new();
+        for word in note.split(' ') {
+            let fits = lines.last().is_some_and(|line| {
+                measure_text(format!("{line} {word}").as_str(), None, size as u16, 1.0).width
+                    <= width_max
+            });
+            match lines.last_mut() {
+                Some(line) if fits => {
+                    line.push(' ');
+                    line.push_str(word);
+                }
+                _ => lines.push(word.to_owned()),
+            }
+        }
+        for (index, line) in lines.iter().enumerate() {
+            let y = margin + size + index as f32 * size * 1.3;
+            draw_text(line, margin, y, size, TEXT);
+        }
     }
 
     if let Some(stick) = input.joystick() {

@@ -161,12 +161,12 @@ fn outcome_json(outcome: QuestOutcome, saved: bool) -> String {
 
 fn message(error: QuestError) -> &'static str {
     match error {
-        QuestError::TitleEmpty => "Give the quest a name first.",
-        QuestError::TitleTooLong => "That name is too long. Try a shorter one.",
-        QuestError::TitleInvalid => "That name has characters that can't be saved.",
-        QuestError::StarsInvalid => "Pick 1, 2 or 3 stars.",
-        QuestError::Full => "Your quest list is full. Finish or delete one first.",
-        QuestError::UnknownQuest => "That quest is already gone.",
+        QuestError::TitleEmpty => "Dá um nome pra missão primeiro, baby.",
+        QuestError::TitleTooLong => "Eita, esse nome ficou grandão. Tenta um mais curtinho.",
+        QuestError::TitleInvalid => "Esse nome tem umas letrinhas que não dá pra salvar.",
+        QuestError::StarsInvalid => "Escolhe 1, 2 ou 3 estrelas.",
+        QuestError::Full => "Sua lista tá cheinha! Termina ou apaga uma missão antes.",
+        QuestError::UnknownQuest => "Essa missão já sumiu.",
     }
 }
 
