@@ -10,7 +10,8 @@
 //! - Area 3: the accessory shop, and a garden where she plants flowers
 //!   with a hoe.
 //! - Area 4: the garage, and a dirt track that times her laps.
-//! - Area 5: the south pole, open space for now.
+//! - Area 5: the hangar, which sells planes, and a runway across the
+//!   south pole to take off from.
 //!
 //! Places are given as a distance from the north pole along the surface
 //! and a direction around it, turned into unit vectors with an integer
@@ -158,10 +159,34 @@ pub fn confine(position: Vec3, unlocked: u8) -> Vec3 {
     village::push_out_of_houses(confine_to_sections(position, unlocked))
 }
 
+/// North along the surface at a place (not a pole): the way to the north
+/// pole. Worked out in full precision, unlike `Vec3::UP.tangent_to`, which
+/// loses too much near the south pole, where north is nearly straight up.
+pub fn north_at(position: Vec3) -> Vec3 {
+    assert!(position.is_unit());
+    // In the first four areas the simple way is precise enough, and the
+    // village was laid out with it: keep it there, to the last bit.
+    if section_of(position) < SECTIONS_COUNT as u8 {
+        return Vec3::UP.tangent_to(position);
+    }
+    let one = i64::from(ONE);
+    let (x, y, z) = (
+        i64::from(position.x),
+        i64::from(position.y),
+        i64::from(position.z),
+    );
+    // UP - position * (position . UP), in ONE^2 / 2^19 units (within
+    // `normalize_wide`'s range).
+    let scale = 1 << 19;
+    let north = normalize_wide(-x * y / scale, (one * one - y * y) / scale, -z * y / scale);
+    assert!(north.is_orthogonal_to(position));
+    north
+}
+
 /// North and east along the surface at a place (not a pole): the axes
 /// for laying out the garden and the track.
 pub fn local_axes(center: Vec3) -> (Vec3, Vec3) {
-    let north = Vec3::UP.tangent_to(center);
+    let north = north_at(center);
     let east = north.cross(center).normalize();
     (north, east)
 }
@@ -398,6 +423,34 @@ impl Track {
     }
 }
 
+// ------------------------------------------------------------------ runway
+
+/// The south pole, the middle of the runway.
+pub const SOUTH_POLE: Vec3 = Vec3 {
+    x: 0,
+    y: -ONE,
+    z: 0,
+};
+
+/// Whether `position` is on the runway: a straight strip through the
+/// south pole along the x axis (the great circle in the x-y plane),
+/// `RUNWAY_HALF_LENGTH_MU` to each side of the pole.
+pub fn on_runway(position: Vec3) -> bool {
+    let radius = i64::from(PLANET_RADIUS_MU);
+    let one = i64::from(ONE);
+    // Distance from the runway's middle line, nearly: R sin(angle).
+    let off_line = i64::from(position.z).abs() * radius / one;
+    off_line <= i64::from(RUNWAY_HALF_WIDTH_MU)
+        && surface_chord_mu(position, SOUTH_POLE) <= i64::from(RUNWAY_HALF_LENGTH_MU)
+}
+
+/// A point on the runway's middle line, `along_mu` from the pole toward
+/// +x (negative: toward -x).
+pub fn runway_point(along_mu: i32) -> Vec3 {
+    let (sin, cos) = sin_cos(gear::surface_angle(along_mu));
+    normalize_wide(sin, -cos, 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -495,7 +548,7 @@ mod tests {
                 );
             }
         };
-        let houses = [1, 1, 4, 2, 3];
+        let houses = [1, 1, 4, 2, 3, 5];
         for (house, area) in HOUSE_IDS.into_iter().zip(houses) {
             assert_eq!(house.section(), area);
             one_area(house.center(), HOUSE_RADIUS_MU + 1_000, area);
@@ -504,6 +557,12 @@ mod tests {
         one_area(mountain_summit(), MOUNTAIN_RADIUS_MU, 2);
         one_area(garden_center(), 2 * GARDEN_PLOT_SPACING_MU, 3);
         one_area(track_center(), TRACK_RADIUS_OUTER_MU + 500, 4);
+        for along in [
+            -RUNWAY_HALF_LENGTH_MU - 1_000,
+            RUNWAY_HALF_LENGTH_MU + 1_000,
+        ] {
+            assert_eq!(section_of(runway_point(along)), 5);
+        }
         // And nothing overlaps: houses, hill, garden and track.
         let places = [
             (mountain_summit(), MOUNTAIN_RADIUS_MU),
@@ -516,6 +575,51 @@ mod tests {
                 assert!(apart > i64::from(radius + HOUSE_RADIUS_MU + 1_000));
             }
         }
+        // The runway runs clear of the hangar, door included.
+        for along in (-RUNWAY_HALF_LENGTH_MU..=RUNWAY_HALF_LENGTH_MU).step_by(500) {
+            let point = runway_point(along);
+            for house in HOUSE_IDS {
+                let apart = surface_chord_mu(point, house.center());
+                assert!(apart > i64::from(RUNWAY_HALF_WIDTH_MU + HOUSE_RADIUS_MU + 1_000));
+            }
+        }
+    }
+
+    #[test]
+    fn the_runway_is_a_strip_across_the_south_pole() {
+        assert!(on_runway(SOUTH_POLE));
+        for along in [
+            -RUNWAY_HALF_LENGTH_MU + 100,
+            -7_000,
+            0,
+            7_000,
+            RUNWAY_HALF_LENGTH_MU - 100,
+        ] {
+            let point = runway_point(along);
+            assert!(point.is_unit());
+            assert!(on_runway(point), "{along}");
+            // Across the runway is along z.
+            let east = Vec3 { x: 0, y: 0, z: ONE };
+            assert!(on_runway(offset_from(
+                point,
+                east,
+                RUNWAY_HALF_WIDTH_MU - 200
+            )));
+            assert!(!on_runway(offset_from(
+                point,
+                east,
+                RUNWAY_HALF_WIDTH_MU + 200
+            )));
+        }
+        assert!(!on_runway(runway_point(RUNWAY_HALF_LENGTH_MU + 300)));
+        assert!(!on_runway(runway_point(-RUNWAY_HALF_LENGTH_MU - 300)));
+        assert!(!on_runway(Vec3::UP));
+    }
+
+    /// `distance_mu` from `point` along the unit direction `toward` (for
+    /// short distances).
+    fn offset_from(point: Vec3, toward: Vec3, distance_mu: i32) -> Vec3 {
+        gear::step_along(point, toward.tangent_to(point), distance_mu)
     }
 
     #[test]

@@ -232,12 +232,7 @@ mod tests {
         let character = Model::character();
         let items = Model::items();
         let village = Model::village();
-        for house in [
-            babygame_core::HouseId::Home,
-            babygame_core::HouseId::Boutique,
-            babygame_core::HouseId::Garage,
-            babygame_core::HouseId::PetShop,
-        ] {
+        for house in babygame_core::village::HOUSE_IDS {
             assert!(village.children_of(house.key()).next().is_some());
         }
         assert!(village.children_of("sala").next().is_some());

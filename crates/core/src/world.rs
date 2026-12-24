@@ -43,11 +43,24 @@ pub struct Player {
     pub riding: bool,
     /// Forward speed while riding; 0 on foot.
     pub ride_speed_mu_per_tick: i32,
+    /// In a plane: on the ground, flying, or coming down to land.
+    pub flight: Flight,
     /// State at the start of the last tick. Not saved: only the renderer
     /// uses it, to interpolate between ticks.
     pub position_prev: Vec3,
     pub forward_prev: Vec3,
     pub altitude_prev_mu: i32,
+}
+
+/// A plane's flight. Only a plane leaves `Landed`: it takes off at speed
+/// on the runway, climbs to `FLIGHT_ALTITUDE_MU`, and comes down to land
+/// anywhere open when she asks (the mount button), holding over roofs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Flight {
+    #[default]
+    Landed,
+    Flying,
+    Landing,
 }
 
 /// What happened during a tick, for effects and sound. Never fed back in.
@@ -61,6 +74,8 @@ pub struct TickEvents {
     pub found_bunny: bool,
     /// She finished a lap of the dirt track, in this many ticks.
     pub lap_ticks: Option<u32>,
+    /// Her plane left the runway.
+    pub took_off: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,6 +122,7 @@ impl World {
                 grounded: true,
                 riding: false,
                 ride_speed_mu_per_tick: 0,
+                flight: Flight::Landed,
                 position_prev: position,
                 forward_prev: forward,
                 altitude_prev_mu: 0,
@@ -155,12 +171,14 @@ impl World {
             } else {
                 self.player_walk(input);
             }
+            self.player_fly(&mut events);
             self.player_jump_and_fall(input, &mut events);
             self.find_bunny(&mut events);
         }
+        let on_wheels = self.player.riding && self.player.flight == Flight::Landed;
         events.lap_ticks = self
             .track
-            .update(self.player.position, self.player.riding, self.tick);
+            .update(self.player.position, on_wheels, self.tick);
         self.pet_follow();
         self.pet_get_hungry();
         self.tick += 1;
@@ -261,10 +279,16 @@ impl World {
         let stats = self.gear.stats(vehicle.item);
         let wanted = self.stick_direction(input);
         let unlocked = self.sections_unlocked();
-        let speed_target = wanted.map_or(0, |(_, tilt)| {
+        let mut speed_target = wanted.map_or(0, |(_, tilt)| {
             (i64::from(stats.speed_max_mu_per_tick) * tilt / i64::from(INPUT_AXIS_MAX)) as i32
         });
         let player = &mut self.player;
+        // A plane can't stop in the air.
+        if player.flight != Flight::Landed {
+            speed_target = speed_target.max(FLIGHT_SPEED_MIN_MU_PER_TICK);
+        }
+        // High up, a plane passes over the houses.
+        let over_roofs = player.altitude_mu >= HOUSE_ROOF_MU;
         if let Some((direction, _)) = wanted {
             player.facing = gear::steer(
                 player.facing,
@@ -282,10 +306,12 @@ impl World {
         let speed = player.ride_speed_mu_per_tick;
         assert!((0..=stats.speed_max_mu_per_tick).contains(&speed));
         if speed > 0 {
-            let position = land::confine(
-                gear::step_along(player.position, player.facing, speed),
-                unlocked,
-            );
+            let ahead = gear::step_along(player.position, player.facing, speed);
+            let position = if over_roofs {
+                land::confine_to_sections(ahead, unlocked)
+            } else {
+                land::confine(ahead, unlocked)
+            };
             // The camera swings toward the heading, faster at speed, up to
             // twice as fast as when walking.
             let weight = i64::from(CAMERA_FOLLOW_WEIGHT) * i64::from(PLAYER_SPEED_MU_PER_TICK);
@@ -313,8 +339,20 @@ impl World {
     }
 
     /// Gets on the parked vehicle if she is close to it, or off the one
-    /// she rides. Only with her feet (or wheels) on the ground.
+    /// she rides. Only with her feet (or wheels) on the ground. In the air
+    /// the same button lands the plane, or, while it comes down, flies on.
     fn player_mount_or_dismount(&mut self, events: &mut TickEvents) {
+        match self.player.flight {
+            Flight::Landed => {}
+            Flight::Flying => {
+                self.player.flight = Flight::Landing;
+                return;
+            }
+            Flight::Landing => {
+                self.player.flight = Flight::Flying;
+                return;
+            }
+        }
         let Some(vehicle) = self.gear.vehicle else {
             return;
         };
@@ -345,7 +383,58 @@ impl World {
         }
     }
 
+    /// A plane takes off from the runway at speed, climbs to its height,
+    /// and when landing comes down (but not onto a roof).
+    fn player_fly(&mut self, events: &mut TickEvents) {
+        let flies = self.player.riding
+            && self
+                .gear
+                .vehicle
+                .is_some_and(|vehicle| self.gear.stats(vehicle.item).flies);
+        let player = &mut self.player;
+        if player.flight == Flight::Landed {
+            let take_off = flies
+                && player.grounded
+                && player.ride_speed_mu_per_tick >= TAKEOFF_SPEED_MU_PER_TICK
+                && land::on_runway(player.position);
+            if !take_off {
+                return;
+            }
+            player.flight = Flight::Flying;
+            player.grounded = false;
+            events.took_off = true;
+        }
+        assert!(flies && !player.grounded);
+        match player.flight {
+            Flight::Landed => unreachable!("handled above"),
+            Flight::Flying => {
+                player.altitude_mu =
+                    (player.altitude_mu + FLIGHT_CLIMB_MU_PER_TICK).min(FLIGHT_ALTITUDE_MU);
+            }
+            Flight::Landing => {
+                let floor = if village::house_under(player.position).is_some() {
+                    HOUSE_ROOF_MU
+                } else {
+                    0
+                };
+                player.altitude_mu = if player.altitude_mu > floor {
+                    (player.altitude_mu - FLIGHT_DESCENT_MU_PER_TICK).max(floor)
+                } else {
+                    (player.altitude_mu + FLIGHT_CLIMB_MU_PER_TICK).min(floor)
+                };
+                if player.altitude_mu == 0 {
+                    player.flight = Flight::Landed;
+                    player.grounded = true;
+                    events.landed = true;
+                }
+            }
+        }
+    }
+
     fn player_jump_and_fall(&mut self, input: Input, events: &mut TickEvents) {
+        if self.player.flight != Flight::Landed {
+            return;
+        }
         let can_jump = !self.player.riding
             || self
                 .gear
@@ -723,13 +812,15 @@ impl World {
         Ok(())
     }
 
-    /// The index of a vehicle she owns, if she is at the garage.
+    /// The index of a vehicle she owns, if she is at its workshop: the
+    /// garage, or the hangar for a plane.
     fn garage_vehicle(&self, id: gear::ItemId) -> Result<usize, VillageError> {
-        if self.inside.ok_or(VillageError::Outside)? != HouseId::Garage {
+        let house = self.inside.ok_or(VillageError::Outside)?;
+        let item = id.item().ok_or(VillageError::UnknownItem)?;
+        let index = id.vehicle_index().ok_or(VillageError::WrongHouse)?;
+        if !house.keeps(item) {
             return Err(VillageError::WrongHouse);
         }
-        id.item().ok_or(VillageError::UnknownItem)?;
-        let index = id.vehicle_index().ok_or(VillageError::WrongHouse)?;
         if !self.gear.owns(id) {
             return Err(VillageError::NotOwned);
         }
@@ -803,7 +894,12 @@ impl World {
         if !player.facing.is_orthogonal_to(player.position) {
             return Err("facing does not lie along the surface");
         }
-        if player.altitude_mu < 0 || player.altitude_mu > PLAYER_ALTITUDE_MAX_MU {
+        let altitude_max = if player.flight == Flight::Landed {
+            PLAYER_ALTITUDE_MAX_MU
+        } else {
+            FLIGHT_ALTITUDE_MU
+        };
+        if player.altitude_mu < 0 || player.altitude_mu > altitude_max {
             return Err("altitude outside the possible range");
         }
         if player.grounded && (player.altitude_mu != 0 || player.velocity_up_mu_per_tick != 0) {
@@ -825,11 +921,25 @@ impl World {
             if !(0..=stats.speed_max_mu_per_tick).contains(&player.ride_speed_mu_per_tick) {
                 return Err("riding faster than the vehicle goes");
             }
-            if !stats.can_hop && !player.grounded {
+            if !stats.can_hop && !player.grounded && player.flight == Flight::Landed {
                 return Err("a vehicle that can't hop is in the air");
+            }
+            if player.flight != Flight::Landed {
+                if !stats.flies {
+                    return Err("flying in a vehicle that does not fly");
+                }
+                if player.grounded || player.altitude_mu == 0 || player.velocity_up_mu_per_tick != 0
+                {
+                    return Err("flying on the ground");
+                }
+                if player.ride_speed_mu_per_tick < FLIGHT_SPEED_MIN_MU_PER_TICK {
+                    return Err("flying too slow to stay up");
+                }
             }
         } else if player.ride_speed_mu_per_tick != 0 {
             return Err("moving at riding speed on foot");
+        } else if player.flight != Flight::Landed {
+            return Err("flying without a plane");
         }
         if self.inside.is_some() && (player.riding || !player.grounded) {
             return Err("inside a house on a vehicle or in the air");
@@ -1693,7 +1803,7 @@ mod tests {
 
     /// Puts her (on foot) at `position`, looking north.
     fn teleport(world: &mut World, position: Vec3) {
-        let forward = Vec3::UP.tangent_to(position);
+        let forward = land::north_at(position);
         let player = &mut world.player;
         player.position = position;
         player.position_prev = position;
@@ -1872,5 +1982,185 @@ mod tests {
         // Getting off ends the lap.
         world.tick(MOUNT);
         assert_eq!(world.track.lap, None);
+    }
+
+    /// Her in a plane on the runway's -x end, facing along it toward the
+    /// pole.
+    fn in_a_plane_on_the_runway(seed: u64, plane: &str) -> World {
+        let mut world = rich(seed);
+        let start = land::runway_point(-12_000);
+        teleport(&mut world, start);
+        let ahead = gear::toward(start, land::SOUTH_POLE);
+        let player = &mut world.player;
+        player.forward = ahead;
+        player.forward_prev = ahead;
+        player.facing = ahead;
+        world
+            .apply_gear(GearCommand::Summon { item: id(plane) })
+            .expect("summoned");
+        assert!(world.tick(MOUNT).mounted);
+        world
+    }
+
+    /// Full stick along the runway, toward its +x end.
+    fn down_the_runway(world: &World) -> Input {
+        let end = land::runway_point(RUNWAY_HALF_LENGTH_MU);
+        stick_along(world, gear::toward(world.player.position, end))
+    }
+
+    #[test]
+    fn planes_take_off_from_the_runway_fly_over_houses_and_land() {
+        let mut world = in_a_plane_on_the_runway(40, "aviaozinho_rosa");
+        let mut took_off = None;
+        for tick in 0..TICKS_PER_SECOND * 4 {
+            if world.tick(down_the_runway(&world)).took_off {
+                took_off = Some(tick);
+                break;
+            }
+            assert_eq!(world.player.flight, Flight::Landed);
+        }
+        assert!(took_off.is_some(), "never took off");
+        assert!(land::on_runway(world.player.position));
+        assert_eq!(world.player.flight, Flight::Flying);
+        assert!(!world.player.grounded && world.player.altitude_mu > 0);
+
+        // Up in the air: no getting off, no doors, no stopping, no hops.
+        for _ in 0..TICKS_PER_SECOND * 3 {
+            world.tick(Input {
+                jump: true,
+                ..Input::IDLE
+            });
+        }
+        assert_eq!(world.player.altitude_mu, FLIGHT_ALTITUDE_MU);
+        assert_eq!(
+            world.player.ride_speed_mu_per_tick,
+            FLIGHT_SPEED_MIN_MU_PER_TICK
+        );
+        assert!(world.player.riding && !world.can_mount());
+        assert_eq!(world.door_in_reach(), None);
+
+        // High up, she flies right over the hangar.
+        let hangar = HouseId::Hangar.center();
+        let mut over_the_roof = false;
+        for _ in 0..TICKS_PER_SECOND * 20 {
+            world.tick(stick_along(
+                &world,
+                gear::toward(world.player.position, hangar),
+            ));
+            if village::house_under(world.player.position) == Some(HouseId::Hangar) {
+                over_the_roof = true;
+                break;
+            }
+        }
+        assert!(over_the_roof, "the hangar's walls stopped a plane up high");
+
+        // Landing over a roof holds above it until she is past.
+        world.tick(MOUNT);
+        assert_eq!(world.player.flight, Flight::Landing);
+        let mut lowest_over_a_roof = i32::MAX;
+        let mut landed = false;
+        for _ in 0..TICKS_PER_SECOND * 20 {
+            let events = world.tick(FORWARD);
+            if village::house_under(world.player.position).is_some() {
+                lowest_over_a_roof = lowest_over_a_roof.min(world.player.altitude_mu);
+            }
+            if events.landed {
+                landed = true;
+                break;
+            }
+        }
+        assert!(landed, "never landed");
+        assert!(lowest_over_a_roof >= HOUSE_ROOF_MU, "{lowest_over_a_roof}");
+        assert!(village::house_under(world.player.position).is_none());
+        assert_eq!(world.player.flight, Flight::Landed);
+        assert!(world.player.grounded && world.player.riding);
+
+        // On the ground it stops and she gets off.
+        for _ in 0..TICKS_PER_SECOND * 3 {
+            world.tick(Input::IDLE);
+        }
+        assert_eq!(world.player.ride_speed_mu_per_tick, 0);
+        assert!(world.tick(MOUNT).dismounted);
+    }
+
+    #[test]
+    fn coming_down_can_turn_back_into_flying() {
+        let mut world = in_a_plane_on_the_runway(41, "jatinho_gotico");
+        while !world.tick(down_the_runway(&world)).took_off {}
+        for _ in 0..TICKS_PER_SECOND * 3 {
+            world.tick(FORWARD);
+        }
+        world.tick(MOUNT);
+        for _ in 0..TICKS_PER_SECOND {
+            world.tick(FORWARD);
+        }
+        assert!(world.player.altitude_mu < FLIGHT_ALTITUDE_MU);
+        world.tick(MOUNT);
+        assert_eq!(world.player.flight, Flight::Flying);
+        for _ in 0..TICKS_PER_SECOND * 2 {
+            world.tick(FORWARD);
+        }
+        assert_eq!(world.player.altitude_mu, FLIGHT_ALTITUDE_MU);
+    }
+
+    #[test]
+    fn only_planes_on_the_runway_take_off() {
+        // A car at full speed down the runway stays on the ground.
+        let mut world = in_a_plane_on_the_runway(42, "carrinho_rosa");
+        for _ in 0..TICKS_PER_SECOND * 3 {
+            assert!(!world.tick(down_the_runway(&world)).took_off);
+        }
+        assert!(world.player.grounded);
+        // A plane at full speed on the grass does too.
+        let mut world = rich(43);
+        world
+            .apply_gear(GearCommand::Summon {
+                item: id("biplano_lilas"),
+            })
+            .expect("summoned");
+        assert!(world.tick(MOUNT).mounted);
+        for _ in 0..TICKS_PER_SECOND * 4 {
+            assert!(!world.tick(FORWARD).took_off);
+        }
+        assert!(world.player.ride_speed_mu_per_tick > TAKEOFF_SPEED_MU_PER_TICK);
+        assert_eq!(world.player.flight, Flight::Landed);
+    }
+
+    #[test]
+    fn the_hangar_sells_and_paints_planes_and_the_garage_does_not() {
+        let mut world = open_world(44);
+        world.quests.coins = 5_000;
+        let plane = id("aviaozinho_rosa");
+        world.inside = Some(HouseId::Garage);
+        assert_eq!(
+            world.apply_village(VillageCommand::Buy { item: plane }),
+            Err(VillageError::WrongHouse)
+        );
+        world.inside = Some(HouseId::Hangar);
+        assert!(world
+            .apply_village(VillageCommand::Buy { item: plane })
+            .is_ok());
+        assert_eq!(
+            world.apply_village(VillageCommand::Buy {
+                item: id("bicicleta")
+            }),
+            Err(VillageError::WrongHouse)
+        );
+        assert!(world
+            .apply_village(VillageCommand::Paint {
+                item: plane,
+                paint: 2
+            })
+            .is_ok());
+        assert!(world
+            .apply_village(VillageCommand::Upgrade { item: plane })
+            .is_ok());
+        world.inside = Some(HouseId::Garage);
+        assert_eq!(
+            world.apply_village(VillageCommand::Upgrade { item: plane }),
+            Err(VillageError::WrongHouse)
+        );
+        let custom = world.gear.custom(plane);
+        assert_eq!((custom.paint, custom.level), (2, 1));
     }
 }

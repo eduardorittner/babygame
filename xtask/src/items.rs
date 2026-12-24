@@ -10,7 +10,8 @@
 //!
 //! Vehicles stand on the ground at their origin, front toward +Z. Parts
 //! named `wheel...` have their origin on the axle (along X), so the game
-//! spins them. The empty `seat` node is where her feet go while she rides.
+//! spins them; a plane's `propeller` has its origin on its shaft (along
+//! Z), and spins while the plane moves. The empty `seat` node is where her feet go while she rides.
 //!
 //! Clothes are shells: a body part grown by a few millimeters, cut to
 //! where the cloth covers it. They are painted surfaces (with the cartoon
@@ -80,6 +81,9 @@ pub fn models() -> Vec<(&'static str, Vec<Part>)> {
         ("bicicleta", bicicleta()),
         ("patinete", patinete()),
         ("carrinho_rosa", carrinho_rosa()),
+        ("aviaozinho_rosa", aviaozinho_rosa()),
+        ("biplano_lilas", biplano_lilas()),
+        ("jatinho_gotico", jatinho_gotico()),
     ]
 }
 
@@ -1171,4 +1175,175 @@ fn carrinho_rosa() -> Vec<Part> {
         ),
         part("seat", [0.0, 0.2, -0.2], vec![]),
     ]
+}
+
+// ------------------------------------------------------------------- planes
+
+/// What sets one plane apart from another.
+struct PlaneLook {
+    body: Color,
+    wings: Color,
+    accent: Color,
+    /// A second wing above, on struts.
+    biplane: bool,
+    /// Swept wings and a glowing engine instead of a propeller.
+    jet: bool,
+}
+
+/// A small, round, cartoon plane, about 2.4 m long and 2.8 m across the
+/// wings, with an open cockpit, three little wheels and hearts on the tail.
+fn plane(look: PlaneLook) -> Vec<Part> {
+    const R: f64 = 0.13;
+    let fuselage = smooth_union(
+        0.18,
+        vec![
+            ellipsoid([0.0, 0.62, 0.15], [0.36, 0.36, 0.95]),
+            round_cone([0.0, 0.66, -0.5], [0.0, 0.8, -1.2], 0.26, 0.07),
+        ],
+    );
+    let cockpit = ellipsoid([0.0, 0.98, -0.05], [0.25, 0.3, 0.36]);
+    let not_cockpit: Field = Rc::new(move |p| -cockpit(p));
+    let body = smooth_both(0.05, fuselage, not_cockpit);
+    let wing = if look.jet {
+        // Swept back: thick at the root, thin and back at the tips.
+        let sweep: Field = {
+            let w = ellipsoid([0.0, 0.5, 0.0], [1.25, 0.06, 0.4]);
+            Rc::new(move |p: Vec3| w([p[0], p[1], p[2] + p[0].abs() * 0.45]))
+        };
+        sweep
+    } else {
+        ellipsoid([0.0, 0.5, 0.2], [1.4, 0.06, 0.3])
+    };
+    let mut wings = vec![wing];
+    let mut struts = Vec::new();
+    if look.biplane {
+        wings.push(ellipsoid([0.0, 1.25, 0.25], [1.35, 0.055, 0.28]));
+        for x in [-0.9, 0.9] {
+            struts.push(round_cone([x, 0.5, 0.2], [x, 1.25, 0.25], 0.025, 0.025));
+        }
+        struts.push(round_cone(
+            [0.25, 0.85, 0.3],
+            [0.2, 1.25, 0.25],
+            0.025,
+            0.025,
+        ));
+        struts.push(round_cone(
+            [-0.25, 0.85, 0.3],
+            [-0.2, 1.25, 0.25],
+            0.025,
+            0.025,
+        ));
+    }
+    let wings = union(wings);
+    let fin = ellipsoid([0.0, 1.05, -1.05], [0.035, 0.3, 0.2]);
+    let stabilizer = ellipsoid([0.0, 0.8, -1.1], [0.55, 0.035, 0.15]);
+    let gear_legs = union(vec![
+        round_cone([0.35, 0.5, 0.35], [0.35, R, 0.35], 0.03, 0.025),
+        round_cone([-0.35, 0.5, 0.35], [-0.35, R, 0.35], 0.03, 0.025),
+        round_cone([0.0, 0.6, -0.9], [0.0, 0.08, -0.95], 0.025, 0.02),
+    ]);
+    let nose = if look.jet {
+        ellipsoid([0.0, 0.62, 1.05], [0.2, 0.2, 0.18])
+    } else {
+        ellipsoid([0.0, 0.62, 1.08], [0.13, 0.13, 0.14])
+    };
+    let tail_heart: Field = {
+        let h = heart([-1.05, 1.03, 0.0], 0.22, 0.06);
+        // Drawn in the YZ plane: swap X and Z.
+        Rc::new(move |p: Vec3| h([p[2], p[1], p[0]]))
+    };
+    let mut shapes = vec![
+        body,
+        wings.clone(),
+        fin.clone(),
+        stabilizer,
+        gear_legs.clone(),
+        nose.clone(),
+    ];
+    shapes.extend(struts);
+    let field = union(shapes);
+    let rim: Field = {
+        let c = ellipsoid([0.0, 0.98, -0.05], [0.25, 0.3, 0.36]);
+        grown(c, 0.04)
+    };
+    let regions = [
+        (grown(tail_heart, 0.004), look.accent),
+        (grown(nose.clone(), 0.003), look.accent),
+        (grown(gear_legs, 0.003), CHARCOAL),
+        (rim, look.accent),
+        (grown(wings, 0.003), look.wings),
+        (grown(fin, 0.003), look.wings),
+    ];
+    let mut body_pieces = vec![painted(
+        &field,
+        [-1.5, 0.0, -1.35],
+        [1.5, 1.4, 1.3],
+        0.036,
+        &regions,
+        look.body,
+    )];
+    if look.jet {
+        // The engine's glow, at the back.
+        body_pieces.push(("light", bead([0.0, 0.79, -1.24], [0.06, 0.06, 0.03])));
+    }
+    let mut parts = vec![
+        part("body", [0.0; 3], body_pieces),
+        wheel_part("wheel_left", [0.35, R, 0.35], R - 0.03, 0.045, WHITE, 0),
+        wheel_part("wheel_right", [-0.35, R, 0.35], R - 0.03, 0.045, WHITE, 0),
+        wheel_part("wheel_back", [0.0, 0.07, -0.95], 0.05, 0.025, WHITE, 0),
+        // In the cockpit, sitting low.
+        part("seat", [0.0, 0.52, -0.05], vec![]),
+    ];
+    if !look.jet {
+        let blades = union(vec![
+            ellipsoid([0.0, 0.0, 0.0], [0.06, 0.42, 0.025]),
+            ellipsoid([0.0, 0.0, -0.06], [0.07, 0.07, 0.07]),
+        ]);
+        parts.push(part(
+            "propeller",
+            [0.0, 0.62, 1.2],
+            vec![painted(
+                &blades,
+                [-0.15, -0.5, -0.15],
+                [0.15, 0.5, 0.08],
+                0.02,
+                &[],
+                WHITE,
+            )],
+        ));
+    }
+    parts
+}
+
+/// A round pink propeller plane with white wings.
+fn aviaozinho_rosa() -> Vec<Part> {
+    plane(PlaneLook {
+        body: PINK,
+        wings: WHITE,
+        accent: HOT_PINK,
+        biplane: false,
+        jet: false,
+    })
+}
+
+/// A lilac biplane with mint wings.
+fn biplano_lilas() -> Vec<Part> {
+    plane(PlaneLook {
+        body: LILAC,
+        wings: MINT,
+        accent: PINK,
+        biplane: true,
+        jet: false,
+    })
+}
+
+/// A black jet with swept hot-pink wings.
+fn jatinho_gotico() -> Vec<Part> {
+    plane(PlaneLook {
+        body: CHARCOAL,
+        wings: HOT_PINK,
+        accent: HOT_PINK,
+        biplane: false,
+        jet: true,
+    })
 }

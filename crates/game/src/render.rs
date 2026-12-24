@@ -5,7 +5,7 @@ use babygame_core::constants::*;
 use babygame_core::gear::{ItemId, BUNNY, ITEMS};
 use babygame_core::land;
 use babygame_core::village::HOUSE_IDS;
-use babygame_core::{BootOutcome, Driver, Frame, HouseId, ItemKind, World};
+use babygame_core::{BootOutcome, Driver, Flight, Frame, HouseId, ItemKind, World};
 use macroquad::models::Vertex;
 use macroquad::prelude::*;
 
@@ -460,6 +460,9 @@ fn note_news(animation: &mut Animation, world: &World, frame: &Frame) {
         say(format!("Área {unlocked} liberada, baby! Vai explorar!"));
     }
     animation.sections = Some(unlocked);
+    if frame.took_off {
+        say("Decolou! Voa, baby!".to_owned());
+    }
     if frame.found_bunny {
         say("Você achou um coelhinho! Agora ele é seu.".to_owned());
     }
@@ -498,10 +501,10 @@ fn item_key(id: ItemId) -> &'static str {
 }
 
 fn vehicle_shadow_radius(id: ItemId) -> f32 {
-    if item_key(id) == "carrinho_rosa" {
-        1.0
-    } else {
-        0.55
+    match id.item().and_then(|item| item.vehicle) {
+        Some(stats) if stats.flies => 1.3,
+        _ if item_key(id) == "carrinho_rosa" => 1.0,
+        _ => 0.55,
     }
 }
 
@@ -587,9 +590,19 @@ fn draw_vehicle(scene: &Scene, world: &World, id: ItemId, frame: &Mat4, light: V
     let ridden = (world.distance_ridden_mu % 1_000_000_000) as f32 / 1000.0;
     let recolor = vehicle_recolor(scene, world, id);
     for (index, part) in scene.items.children_of(item_key(id)) {
-        let spin = scene.wheel_radii[index].map_or(Mat4::IDENTITY, |radius| {
-            Mat4::from_rotation_x(ridden / radius)
-        });
+        let spin = if part.name == "propeller" {
+            // Spins with the plane's speed, a few turns a second at most.
+            let speed = if world.player.riding {
+                world.player.ride_speed_mu_per_tick as f32 / 100.0
+            } else {
+                0.0
+            };
+            Mat4::from_rotation_z(get_time() as f32 * 25.0 * speed.min(1.0))
+        } else {
+            scene.wheel_radii[index].map_or(Mat4::IDENTITY, |radius| {
+                Mat4::from_rotation_x(ridden / radius)
+            })
+        };
         draw_part(
             part,
             &(*frame * part.local * spin),
@@ -1044,6 +1057,17 @@ fn draw_messages(world: &World, animation: &Animation, font_size: f32) {
             clock.push_str(&format!("   recorde: {}", seconds(track.best_lap_ticks)));
         }
         lines.push(clock);
+    }
+    let player = &world.player;
+    let in_a_plane = player.riding
+        && world
+            .gear
+            .vehicle
+            .and_then(|vehicle| vehicle.item.item())
+            .and_then(|item| item.vehicle)
+            .is_some_and(|stats| stats.flies);
+    if in_a_plane && player.flight == Flight::Landed && land::on_runway(player.position) {
+        lines.push("Acelera tudo na pista pra decolar!".to_owned());
     }
     let unlocked = world.sections_unlocked();
     if world.inside.is_none() && land::at_border(world.player.position, unlocked) {

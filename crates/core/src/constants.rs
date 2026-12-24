@@ -75,9 +75,12 @@ pub const QUEST_STARS_MAX: u8 = 3;
 pub const QUEST_REWARD_COINS: [u64; QUEST_STARS_MAX as usize] = [10, 25, 50];
 
 /// Items in the catalog (`gear::ITEMS`). What she owns is a `u64` bitmask.
-pub const ITEMS_COUNT: usize = 30;
+pub const ITEMS_COUNT: usize = 33;
 /// Vehicles and pets in the catalog: each has a record in `Gear`.
-pub const VEHICLES_COUNT: usize = 3;
+pub const VEHICLES_COUNT: usize = 6;
+/// Saves before planes (version 7 and older) kept customizations for the
+/// first three vehicles only.
+pub const VEHICLES_COUNT_BEFORE_PLANES: usize = 3;
 pub const PETS_COUNT: usize = 3;
 /// The fastest a vehicle can ever go, fully upgraded: 15.6 m/s, about
 /// four times walking speed. The pink car's 12 m/s plus two upgrades.
@@ -125,7 +128,7 @@ pub const TREAT_PACK_PRICE_COINS: u64 = 15;
 /// The village: her house and the boutique stand on the plaza at the north
 /// pole, the other shops farther out (see `village::HouseId::center`);
 /// each is a circle she can't walk into.
-pub const HOUSES_COUNT: usize = 5;
+pub const HOUSES_COUNT: usize = 6;
 pub const HOUSE_RADIUS_MU: i32 = 3_000;
 /// She can go in when this close to the door (on the wall facing the
 /// plaza).
@@ -156,6 +159,23 @@ pub const FLOWER_STAGE_TICKS: u64 = 60 * TICKS_PER_SECOND as u64;
 pub const TRACK_DISTANCE_MU: i32 = 84_000;
 pub const TRACK_RADIUS_INNER_MU: i32 = 4_500;
 pub const TRACK_RADIUS_OUTER_MU: i32 = 8_500;
+/// The runway in area 5: a straight strip 30 m long and 5 m wide, its
+/// middle on the south pole.
+pub const RUNWAY_HALF_LENGTH_MU: i32 = 15_000;
+pub const RUNWAY_HALF_WIDTH_MU: i32 = 2_500;
+/// A plane on the runway leaves the ground at this speed (9 m/s).
+pub const TAKEOFF_SPEED_MU_PER_TICK: i32 = 150;
+/// In the air a plane never flies slower than this (7.2 m/s): it can't
+/// stop up there.
+pub const FLIGHT_SPEED_MIN_MU_PER_TICK: i32 = 120;
+/// How high planes fly, and how fast they climb and come down: about 2 s
+/// up, 4 s down.
+pub const FLIGHT_ALTITUDE_MU: i32 = 12_000;
+pub const FLIGHT_CLIMB_MU_PER_TICK: i32 = 100;
+pub const FLIGHT_DESCENT_MU_PER_TICK: i32 = 50;
+/// Above this a plane passes over the houses; below it they are walls,
+/// and a plane coming down to land holds this high over a roof.
+pub const HOUSE_ROOF_MU: i32 = 6_000;
 
 // Compile-time checks: the limits must agree with each other.
 const _: () = assert!(TICK_DURATION_US * TICKS_PER_SECOND as u64 >= 1_000_000);
@@ -187,6 +207,13 @@ const _: () = assert!(GARDEN_PLOTS.is_multiple_of(2) && GARDEN_PLOTS <= u8::MAX 
 const _: () = assert!(2 * GARDEN_PLOT_RANGE_MU < GARDEN_PLOT_SPACING_MU);
 const _: () = assert!(TRACK_RADIUS_INNER_MU < TRACK_RADIUS_OUTER_MU);
 const _: () = assert!(MOUNTAIN_HEIGHT_MU < MOUNTAIN_RADIUS_MU);
+const _: () = assert!(RUNWAY_HALF_WIDTH_MU < RUNWAY_HALF_LENGTH_MU);
+const _: () = assert!(FLIGHT_SPEED_MIN_MU_PER_TICK < TAKEOFF_SPEED_MU_PER_TICK);
+const _: () = assert!(HOUSE_ROOF_MU < FLIGHT_ALTITUDE_MU && FLIGHT_ALTITUDE_MU < PLANET_RADIUS_MU);
+const _: () = assert!(FLIGHT_ALTITUDE_MU % FLIGHT_CLIMB_MU_PER_TICK == 0);
+const _: () = assert!(FLIGHT_ALTITUDE_MU % FLIGHT_DESCENT_MU_PER_TICK == 0);
+const _: () = assert!(HOUSE_ROOF_MU % FLIGHT_DESCENT_MU_PER_TICK == 0);
+const _: () = assert!(VEHICLES_COUNT_BEFORE_PLANES <= VEHICLES_COUNT);
 // One riding tick must stay a small angle, like a walking tick.
 const _: () = assert!(
     (VEHICLE_SPEED_MAX_MU_PER_TICK as i64 * ONE as i64 / PLANET_RADIUS_MU as i64)

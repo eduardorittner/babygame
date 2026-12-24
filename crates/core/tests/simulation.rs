@@ -195,7 +195,9 @@ fn check_frame(before: &World, driver: &Driver) {
         after.player.position,
         after.sections_unlocked()
     ));
-    if after.tick > before.tick && after.player.position != before.player.position {
+    // Up high in a plane she passes over the roofs.
+    let low = after.player.altitude_mu < babygame_core::constants::HOUSE_ROOF_MU;
+    if after.tick > before.tick && after.player.position != before.player.position && low {
         for house in HOUSE_IDS {
             let distance = surface_chord_mu(after.player.position, house.center());
             assert!(
@@ -509,8 +511,8 @@ fn shop_command(prng: &mut Prng, house: HouseId) -> VillageCommand {
     match (house, below(prng, 4)) {
         (_, 0) => VillageCommand::Buy { item },
         (HouseId::PetShop, _) => VillageCommand::BuyTreats,
-        (HouseId::Garage, 1) => VillageCommand::Upgrade { item },
-        (HouseId::Garage, _) => VillageCommand::Paint {
+        (HouseId::Garage | HouseId::Hangar, 1) => VillageCommand::Upgrade { item },
+        (HouseId::Garage | HouseId::Hangar, _) => VillageCommand::Paint {
             item,
             paint: below(prng, PAINTS_COUNT as u32 + 1) as u8,
         },
@@ -696,4 +698,91 @@ fn visits_reach_every_shop() {
     }
     assert!(entered.iter().all(|&e| e), "some house was never entered");
     assert!(bought > 0, "nothing was ever bought");
+}
+
+/// Flights: a plane on the runway, full stick until it takes off, then a
+/// random pilot who also asks to land and to fly on. Every tick keeps the
+/// world valid (`tick` asserts it), and every few the save round-trips.
+#[test]
+fn random_flights_stay_valid() {
+    use babygame_core::constants::{RUNWAY_HALF_LENGTH_MU, TICKS_PER_SECOND};
+    use babygame_core::Flight;
+    let seeds = env_u32("BABYGAME_SEEDS", 64).min(64);
+    let planes = ["aviaozinho_rosa", "biplano_lilas", "jatinho_gotico"];
+    let (mut flights, mut landings) = (0, 0);
+    for seed in 1..=u64::from(seeds) {
+        let _guard = SeedGuard(seed);
+        let mut prng = Prng::new(seed);
+        let mut input = SimInput::new(prng.next_u64());
+        let mut world = World::new(seed);
+        world.quests.stars_earned = 40;
+        world.gear.owned = babygame_core::gear::OWNED_ALL;
+        let start = land::runway_point(-12_000);
+        let ahead = toward(start, land::SOUTH_POLE);
+        let player = &mut world.player;
+        (player.position, player.position_prev) = (start, start);
+        (player.forward, player.forward_prev, player.facing) = (ahead, ahead, ahead);
+        let plane = babygame_core::gear::item_by_key(planes[seed as usize % planes.len()])
+            .expect("a plane")
+            .id;
+        world
+            .apply_gear(GearCommand::Summon { item: plane })
+            .expect("summoned");
+        assert!(
+            world
+                .tick(Input {
+                    mount: true,
+                    ..Input::IDLE
+                })
+                .mounted
+        );
+        let end = land::runway_point(RUNWAY_HALF_LENGTH_MU);
+        let mut up = false;
+        for _ in 0..TICKS_PER_SECOND * 5 {
+            let p = world.player.position;
+            let direction = toward(p, end);
+            let right = world.player.forward.cross(p).normalize();
+            let one = i64::from(babygame_core::constants::ONE);
+            let axis = |v: i64| (v * 100 / one) as i32;
+            let stick = Input::clamped(
+                axis(direction.dot(right) / one),
+                axis(-direction.dot(world.player.forward) / one),
+                0,
+                false,
+                false,
+            );
+            if world.tick(stick).took_off {
+                up = true;
+                break;
+            }
+        }
+        assert!(up, "never took off");
+        flights += 1;
+        for frame in 0..TICKS_PER_SECOND * 40 {
+            let mut stick = input.poll();
+            // The pilot asks to land (or fly on) now and then.
+            stick.mount = prng.chance(1, 240);
+            let before = world;
+            let events = world.tick(stick);
+            landings += u32::from(events.landed && before.player.flight == Flight::Landing);
+            if world.player.altitude_mu < babygame_core::constants::HOUSE_ROOF_MU {
+                for house in HOUSE_IDS {
+                    let distance = surface_chord_mu(world.player.position, house.center());
+                    assert!(
+                        distance >= i64::from(babygame_core::constants::HOUSE_RADIUS_MU) - 10,
+                        "low inside a house's walls: {distance} at {}",
+                        world.player.altitude_mu
+                    );
+                }
+            }
+            if frame % 97 == 0 {
+                let decoded = babygame_core::save::decode(&babygame_core::save::encode(&world))
+                    .expect("a flight saves");
+                assert_eq!(decoded.state_hash(), world.state_hash());
+                assert_eq!(decoded.player.flight, world.player.flight);
+            }
+        }
+    }
+    assert_eq!(flights, seeds);
+    assert!(landings > 0, "nobody ever landed");
 }

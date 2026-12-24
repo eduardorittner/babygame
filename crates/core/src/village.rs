@@ -8,6 +8,7 @@
 //! - The pet shop (area 2) sells pets, pet accessories and treats.
 //! - The accessory shop (area 3) sells accessories, the hoe among them.
 //! - The garage (area 4) sells vehicles, paints them and upgrades them.
+//! - The hangar (area 5) does the same for planes.
 //!
 //! Each house is a circle on the surface she can't walk or ride into. She
 //! goes in through the door, which faces the north pole, when she stands
@@ -30,6 +31,7 @@ pub enum HouseId {
     Garage,
     PetShop,
     Accessories,
+    Hangar,
 }
 
 pub const HOUSE_IDS: [HouseId; HOUSES_COUNT] = [
@@ -38,6 +40,7 @@ pub const HOUSE_IDS: [HouseId; HOUSES_COUNT] = [
     HouseId::Garage,
     HouseId::PetShop,
     HouseId::Accessories,
+    HouseId::Hangar,
 ];
 
 impl HouseId {
@@ -49,6 +52,7 @@ impl HouseId {
             HouseId::Garage => 3,
             HouseId::PetShop => 4,
             HouseId::Accessories => 5,
+            HouseId::Hangar => 6,
         }
     }
 
@@ -64,21 +68,29 @@ impl HouseId {
             HouseId::Garage => "garagem",
             HouseId::PetShop => "pet_shop",
             HouseId::Accessories => "acessorios",
+            HouseId::Hangar => "hangar",
         }
     }
 
     /// Whether this house sells `item`. Things that are found, not
     /// bought (the bunny), cost nothing and are in no shop.
     pub fn sells(self, item: &gear::Item) -> bool {
-        item.price_coins > 0
-            && matches!(
-                (self, item.kind),
-                (HouseId::Home, ItemKind::Furniture)
-                    | (HouseId::Boutique, ItemKind::Outfit)
-                    | (HouseId::Accessories, ItemKind::Accessory)
-                    | (HouseId::Garage, ItemKind::Vehicle)
-                    | (HouseId::PetShop, ItemKind::Pet | ItemKind::PetAccessory)
-            )
+        item.price_coins > 0 && self.keeps(item)
+    }
+
+    /// Whether `item` belongs to this house: what it sells, and the
+    /// vehicles it paints and upgrades (planes at the hangar, the others
+    /// at the garage).
+    pub fn keeps(self, item: &gear::Item) -> bool {
+        let flies = item.vehicle.is_some_and(|stats| stats.flies);
+        matches!(
+            (self, item.kind),
+            (HouseId::Home, ItemKind::Furniture)
+                | (HouseId::Boutique, ItemKind::Outfit)
+                | (HouseId::Accessories, ItemKind::Accessory)
+                | (HouseId::PetShop, ItemKind::Pet | ItemKind::PetAccessory)
+        ) || (item.kind == ItemKind::Vehicle
+            && (self == HouseId::Garage && !flies || self == HouseId::Hangar && flies))
     }
 
     /// How far from the north pole the house stands, and in which
@@ -92,6 +104,8 @@ impl HouseId {
             HouseId::PetShop => (36_000, 6),
             HouseId::Accessories => (60_000, 1),
             HouseId::Garage => (84_000, 4),
+            // Beside the runway, which runs along the x axis.
+            HouseId::Hangar => (108_000, 5),
         }
     }
 
@@ -109,7 +123,7 @@ impl HouseId {
     /// The door: on the wall, facing the north pole.
     pub fn door(self) -> Vec3 {
         let center = self.center();
-        gear::step_along(center, Vec3::UP.tangent_to(center), HOUSE_RADIUS_MU)
+        gear::step_along(center, land::north_at(center), HOUSE_RADIUS_MU)
     }
 }
 
@@ -127,11 +141,18 @@ pub fn push_out_of_houses(position: Vec3) -> Vec3 {
         let out = if distance > HOUSE_CENTER_SNAP_MU {
             gear::toward(center, position)
         } else {
-            Vec3::UP.tangent_to(center)
+            land::north_at(center)
         };
         return gear::step_along(center, out, HOUSE_RADIUS_MU);
     }
     position
+}
+
+/// The house whose walls `position` is within, if any.
+pub fn house_under(position: Vec3) -> Option<HouseId> {
+    HOUSE_IDS.into_iter().find(|house| {
+        crate::world::surface_chord_mu(position, house.center()) < i64::from(HOUSE_RADIUS_MU)
+    })
 }
 
 /// Closer than this to a house's middle, a point is pushed out the door.

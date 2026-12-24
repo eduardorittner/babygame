@@ -41,6 +41,7 @@ pub fn models() -> Vec<(&'static str, Vec<Part>)> {
         ("garagem", house(MINT, STONE, LEMON, Sign::Wheel)),
         ("pet_shop", house(LEMON, WOOD, PINK, Sign::Paw)),
         ("acessorios", house(CREAM, LILAC, HOT_PINK, Sign::Ring)),
+        ("hangar", house(SKY_BLUE, WHITE, PINK, Sign::Wings)),
         ("sala", sala()),
         ("cama_nuvem", cama_nuvem()),
         ("sofa_coracao", sofa_coracao()),
@@ -103,6 +104,8 @@ enum Sign {
     Paw,
     /// A ring with a gem: the accessory shop.
     Ring,
+    /// A little plane: the hangar.
+    Wings,
 }
 
 /// A house about 4.4 m wide (the game's walls are a 3 m circle): rounded
@@ -126,6 +129,11 @@ fn house(wall: Color, roof: Color, trim: Color, sign: Sign) -> Vec<Part> {
             ring_z(add(at, [0.0, -0.12, 0.0]), 0.28, 0.08),
             ellipsoid(add(at, [0.0, 0.26, 0.0]), [0.16, 0.14, 0.12]),
         ]),
+        Sign::Wings => union(vec![
+            ellipsoid(at, [0.12, 0.12, 0.3]),
+            ellipsoid(add(at, [0.0, 0.0, 0.02]), [0.55, 0.05, 0.12]),
+            ellipsoid(add(at, [0.0, 0.14, -0.2]), [0.03, 0.14, 0.08]),
+        ]),
         Sign::Paw => union(vec![
             ellipsoid(add(at, [0.0, -0.1, 0.0]), [0.24, 0.2, 0.12]),
             ellipsoid(add(at, [-0.27, 0.2, 0.0]), [0.1, 0.12, 0.12]),
@@ -135,7 +143,7 @@ fn house(wall: Color, roof: Color, trim: Color, sign: Sign) -> Vec<Part> {
         ]),
     };
     let field = union(vec![walls, roof_field.clone(), sign_field.clone()]);
-    let door_width = if matches!(sign, Sign::Wheel) {
+    let door_width = if matches!(sign, Sign::Wheel | Sign::Wings) {
         1.1
     } else {
         0.5

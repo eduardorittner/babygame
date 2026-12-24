@@ -23,6 +23,17 @@ const GOLDEN_SEED: u64 = 20_261_221;
 /// Ten minutes of play at 60 ticks per second.
 const GOLDEN_TICKS: u32 = 36_000;
 
+// Changed with planes (save format v8): a save now ends with a sky
+// section (her flight, the planes' paint and upgrades), so every hash
+// moved. Written in the version 7 layout, golden_world, golden_driver and
+// golden_village give exactly the hashes before (0x097e_cb54_ba26_3a51,
+// 0x43e1_4205_2ab1_697c, 0xfe70_bf79_aeb9_4d3e): nothing else changed
+// for them. golden_ride now also takes turns with the three planes
+// (driving them on the grass, no runway in area 1), so it rides
+// differently; with only the first three vehicles, and owning only the
+// 30 items of before, it gives the old 0x2158_1c21_3aab_0bc4 and 927_829
+// mu. golden_flight is new.
+//
 // Changed with the land's five areas (save format v7). The world hash is
 // the hash of the save bytes, and a save now has a land section (stars
 // earned, garden, track); a new game now starts on the plaza looking at
@@ -39,14 +50,16 @@ const GOLDEN_TICKS: u32 = 36_000;
 //   positions, and no bunny to find, the version 6 layout reproduces the
 //   old 0x2b3b_60e3_32da_2f64 exactly.
 // - golden_village: a new script (five shops, the bunny, the garden).
-const GOLDEN_WORLD_HASH: u64 = 0x097e_cb54_ba26_3a51;
+const GOLDEN_WORLD_HASH: u64 = 0x5d7c_d14d_b922_3f62;
 const GOLDEN_WORLD_WALKED_MU: u64 = 1_769_640;
-const GOLDEN_DRIVER_HASH: u64 = 0x43e1_4205_2ab1_697c;
-// Ten minutes of riding all three vehicles: see `golden_ride`.
-const GOLDEN_RIDE_HASH: u64 = 0x2158_1c21_3aab_0bc4;
-const GOLDEN_RIDE_RIDDEN_MU: u64 = 927_829;
+const GOLDEN_DRIVER_HASH: u64 = 0x2e3d_3d2d_1115_6b58;
+// Ten minutes of riding every vehicle: see `golden_ride`.
+const GOLDEN_RIDE_HASH: u64 = 0x33e6_9eac_01cd_222f;
+const GOLDEN_RIDE_RIDDEN_MU: u64 = 764_416;
 // A day in the village: see `golden_village`.
-const GOLDEN_VILLAGE_HASH: u64 = 0xfe70_bf79_aeb9_4d3e;
+const GOLDEN_VILLAGE_HASH: u64 = 0x41b0_b5a3_f741_3e1d;
+// A flight from the runway: see `golden_flight`.
+const GOLDEN_FLIGHT_HASH: u64 = 0x5baa_4ae1_3087_44bb;
 
 /// Inputs straight from a PRNG, held for 20 ticks each.
 fn scripted_run(seed: u64, ticks: u32, world: World) -> World {
@@ -374,4 +387,71 @@ fn scripted_run_from(seed: u64, start: u32, end: u32, mut world: World) -> World
         }
     }
     world
+}
+
+/// The jet down the runway until it takes off, two minutes of a pilot
+/// steering at random who asks to land now and then (and to fly on), and
+/// then down for good.
+#[test]
+fn golden_flight() {
+    use babygame_core::constants::RUNWAY_HALF_LENGTH_MU;
+    use babygame_core::Flight;
+    let mut world = World::new(GOLDEN_SEED);
+    world.quests.stars_earned = 4 * STARS_PER_SECTION;
+    world.gear.owned = OWNED_ALL;
+    let start = land::runway_point(-12_000);
+    let ahead = toward(start, land::SOUTH_POLE);
+    let player = &mut world.player;
+    (player.position, player.position_prev) = (start, start);
+    (player.forward, player.forward_prev, player.facing) = (ahead, ahead, ahead);
+    world
+        .apply_gear(GearCommand::Summon {
+            item: id("jatinho_gotico"),
+        })
+        .expect("summoned");
+    const MOUNT: Input = Input {
+        mount: true,
+        ..Input::IDLE
+    };
+    assert!(world.tick(MOUNT).mounted);
+    let end = land::runway_point(RUNWAY_HALF_LENGTH_MU);
+    while !world.tick(stick_toward(&world, end)).took_off {
+        assert!(
+            world.tick < u64::from(TICKS_PER_SECOND) * 5,
+            "never took off"
+        );
+    }
+    let mut prng = Prng::new(GOLDEN_SEED ^ 0xa1e0);
+    let mut input = Input::IDLE;
+    let mut landings = 0;
+    for tick in 0..TICKS_PER_SECOND * 120 {
+        if tick % 30 == 0 {
+            input = Input::clamped(
+                prng.range_inclusive(-100, 100),
+                prng.range_inclusive(-100, 100),
+                prng.range_inclusive(-20, 20),
+                false,
+                prng.chance(1, 8),
+            );
+        }
+        let events = world.tick(Input {
+            mount: input.mount && tick % 30 == 0 && world.player.flight != Flight::Landed,
+            ..input
+        });
+        landings += u32::from(events.landed);
+    }
+    if world.player.flight == Flight::Flying {
+        world.tick(MOUNT);
+    }
+    while world.player.flight != Flight::Landed {
+        world.tick(Input::IDLE);
+    }
+    println!(
+        "flight hash {:#018x}, ridden {} mu, {landings} landings",
+        world.state_hash(),
+        world.distance_ridden_mu,
+    );
+    assert_eq!(world.player.flight, Flight::Landed);
+    assert!(landings >= 1, "the pilot never came down on her own");
+    assert_eq!(world.state_hash(), GOLDEN_FLIGHT_HASH);
 }

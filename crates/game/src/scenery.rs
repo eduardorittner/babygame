@@ -1,5 +1,5 @@
 //! The land drawn around the village: the faded closed areas and their
-//! fences, the mountain, the garden, the dirt track, the beacon over her
+//! fences, the mountain, the garden, the dirt track, the runway, the beacon over her
 //! house and the arrow at her feet that points home. Meshes that never
 //! change are built once; the rest is cheap enough to build each frame.
 //! Shapes come from the core's numbers (`babygame_core::land`), so what
@@ -21,6 +21,7 @@ const ROCK: [f32; 3] = [0.64, 0.60, 0.58];
 const SNOW: [f32; 3] = [1.0, 0.99, 1.0];
 const FENCE_PINK: [f32; 3] = [1.0, 0.50, 0.70];
 const FENCE_WHITE: [f32; 3] = [1.0, 0.97, 0.97];
+const ASPHALT: [f32; 3] = [0.36, 0.34, 0.40];
 const BEACON: Color = Color::new(1.0, 0.45, 0.68, 1.0);
 const ARROW: Color = Color::new(0.95, 0.20, 0.50, 1.0);
 /// The flowers' colors, by kind: pink, lilac, white, yellow.
@@ -107,6 +108,7 @@ pub struct Scenery {
     mountain: Mesh,
     track: Mesh,
     garden: Mesh,
+    runway: Mesh,
     /// The fence on each border between areas, index 0 for the first.
     fences: Vec<Mesh>,
     beacon: Mesh,
@@ -120,6 +122,7 @@ impl Scenery {
             mountain: mountain(summit, sun, ambient),
             track: track(sun, ambient),
             garden: garden(sun, ambient),
+            runway: runway(sun, ambient),
             fences: (1..SECTIONS_COUNT)
                 .map(|b| fence(b, sun, ambient))
                 .collect(),
@@ -132,6 +135,7 @@ impl Scenery {
         draw_mesh(&self.mountain);
         draw_mesh(&self.track);
         draw_mesh(&self.garden);
+        draw_mesh(&self.runway);
         if let Some(fence) = self.fences.get(usize::from(unlocked) - 1) {
             draw_mesh(fence);
         }
@@ -244,6 +248,67 @@ fn track(sun: Vec3, ambient: f32) -> Mesh {
         }
     }
     grid_mesh(&points, &colors, 2, SEGMENTS + 1)
+}
+
+/// A point on the runway, `along` meters from the south pole toward +x
+/// and `across` meters toward +z, as a unit direction (as in
+/// `land::runway_point`).
+fn runway_at(along: f32, across: f32) -> Vec3 {
+    let angle = along / radius();
+    (vec3(angle.sin(), -angle.cos(), 0.0) + vec3(0.0, 0.0, across / radius())).normalize()
+}
+
+/// The runway across the south pole: grey, with white dashes down the
+/// middle and white bars at both ends.
+fn runway(sun: Vec3, ambient: f32) -> Mesh {
+    let half_length = meters(RUNWAY_HALF_LENGTH_MU);
+    let half_width = meters(RUNWAY_HALF_WIDTH_MU);
+    let mut vertices = Vec::new();
+    let mut indices: Vec<u16> = Vec::new();
+    let mut quad = |a0: f32, a1: f32, c0: f32, c1: f32, lift: f32, base: [f32; 3]| {
+        let first = vertices.len() as u16;
+        for (along, across) in [(a0, c0), (a0, c1), (a1, c1), (a1, c0)] {
+            let normal = runway_at(along, across);
+            vertices.push(Vertex::new2(
+                normal * (radius() + lift),
+                Vec2::ZERO,
+                shade(base, normal, sun, ambient),
+            ));
+        }
+        indices.extend_from_slice(&[first, first + 1, first + 2, first, first + 2, first + 3]);
+    };
+    // The strip, in pieces small enough to follow the curve, a little
+    // above the planet's own (flat, so slightly low) triangles.
+    const ALONG: usize = 40;
+    const ACROSS: usize = 4;
+    let step = 2.0 * half_length / ALONG as f32;
+    let width = 2.0 * half_width / ACROSS as f32;
+    for piece in 0..ALONG {
+        let a0 = -half_length + step * piece as f32;
+        for column in 0..ACROSS {
+            let c0 = -half_width + width * column as f32;
+            quad(a0, a0 + step, c0, c0 + width, 0.12, ASPHALT);
+        }
+    }
+    // Dashes down the middle.
+    let mut along = -half_length + 3.0;
+    while along + 1.5 < half_length - 3.0 {
+        quad(along, along + 1.5, -0.12, 0.12, 0.14, FENCE_WHITE);
+        along += 3.0;
+    }
+    // Bars across both ends.
+    for end in [-1.0, 1.0] {
+        let a = end * (half_length - 1.0);
+        for bar in 0..5 {
+            let c = -half_width + 0.5 + bar as f32 * (2.0 * half_width - 1.0) / 4.0;
+            quad(a - 0.8, a + 0.8, c - 0.15, c + 0.15, 0.14, FENCE_WHITE);
+        }
+    }
+    Mesh {
+        vertices,
+        indices,
+        texture: None,
+    }
 }
 
 /// The garden's plots of dark soil.

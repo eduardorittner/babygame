@@ -3,7 +3,8 @@
 //! and has out on the planet is part of the `World` and of the save.
 //!
 //! Items are bought with coins in the village's shops (see `village.rs`),
-//! except the bunny, found on the mountain (see `land.rs`).
+//! except the bunny, found on the mountain (see `land.rs`). Planes are
+//! vehicles that fly: they take off from the runway (see `World::tick`).
 //! Outfits and accessories only change how she looks, so the core only
 //! keeps which one is on. Vehicles change the rules: each one has its own
 //! top speed, acceleration and steering, and riding one replaces walking
@@ -38,6 +39,8 @@ pub struct VehicleStats {
     pub steer_units_per_tick: i32,
     /// Bicycles and scooters can hop over a bump; the car stays down.
     pub can_hop: bool,
+    /// Planes take off from the runway (see `World::tick`).
+    pub flies: bool,
 }
 
 impl VehicleStats {
@@ -118,6 +121,7 @@ pub const ITEMS: [Item; ITEMS_COUNT] = [
             acceleration_mu_per_tick: 4,
             steer_units_per_tick: 7,
             can_hop: true,
+            flies: false,
         },
     ),
     vehicle(
@@ -129,6 +133,7 @@ pub const ITEMS: [Item; ITEMS_COUNT] = [
             acceleration_mu_per_tick: 5,
             steer_units_per_tick: 9,
             can_hop: true,
+            flies: false,
         },
     ),
     vehicle(
@@ -140,6 +145,7 @@ pub const ITEMS: [Item; ITEMS_COUNT] = [
             acceleration_mu_per_tick: 3,
             steer_units_per_tick: 5,
             can_hop: false,
+            flies: false,
         },
     ),
     // Furniture for her house.
@@ -163,7 +169,26 @@ pub const ITEMS: [Item; ITEMS_COUNT] = [
     item(29, PetAccessory, "chapeuzinho_pet", 35),
     // Held like an accessory; with it in hand she gardens.
     item(30, Accessory, "enxada", 20),
+    // Planes, sold at the hangar in area 5: they drive like a car on the
+    // ground and take off from the runway.
+    vehicle(31, "aviaozinho_rosa", 300, plane(170, 3, 5)),
+    vehicle(32, "biplano_lilas", 450, plane(185, 3, 6)),
+    vehicle(33, "jatinho_gotico", 650, plane(200, 4, 4)),
 ];
+
+const fn plane(
+    speed_max_mu_per_tick: i32,
+    acceleration_mu_per_tick: i32,
+    steer: i32,
+) -> VehicleStats {
+    VehicleStats {
+        speed_max_mu_per_tick,
+        acceleration_mu_per_tick,
+        steer_units_per_tick: steer,
+        can_hop: false,
+        flies: true,
+    }
+}
 
 /// The bunny on the mountain.
 pub const BUNNY: ItemId = ItemId(25);
@@ -551,6 +576,11 @@ mod tests {
                 assert!(stats.acceleration_mu_per_tick > 0);
                 assert!(stats.steer_units_per_tick > 0);
                 assert!(stats.steer_units_per_tick < STEER_UNITS_PER_RADIAN);
+                // Planes reach take-off speed and stay down on the ground.
+                if stats.flies {
+                    assert!(stats.speed_max_mu_per_tick > TAKEOFF_SPEED_MU_PER_TICK);
+                    assert!(!stats.can_hop);
+                }
             }
         }
         assert_eq!(ItemId(0).item(), None);
@@ -571,6 +601,20 @@ mod tests {
         );
         assert_eq!(item_by_key("coelhinho").map(|i| i.id), Some(BUNNY));
         assert_eq!(item_by_key("enxada").map(|i| i.id), Some(HOE));
+        let flies = |key| {
+            item_by_key(key)
+                .and_then(|i| i.vehicle)
+                .is_some_and(|v| v.flies)
+        };
+        assert!(flies("jatinho_gotico") && !flies("carrinho_rosa"));
+        // Customizations of the first vehicles keep their save positions.
+        assert_eq!(
+            ITEMS
+                .iter()
+                .filter(|i| i.vehicle.is_some_and(|v| !v.flies))
+                .count(),
+            VEHICLES_COUNT_BEFORE_PLANES
+        );
     }
 
     #[test]

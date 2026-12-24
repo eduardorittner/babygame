@@ -35,6 +35,8 @@ pub struct Frame {
     pub mounted: bool,
     pub dismounted: bool,
     pub found_bunny: bool,
+    /// Her plane left the runway.
+    pub took_off: bool,
     /// The time of a lap of the dirt track finished during this frame.
     pub lap_ticks: Option<u32>,
 }
@@ -129,6 +131,7 @@ impl Driver {
             frame.mounted |= events.mounted;
             frame.dismounted |= events.dismounted;
             frame.found_bunny |= events.found_bunny;
+            frame.took_off |= events.took_off;
             frame.lap_ticks = events.lap_ticks.or(frame.lap_ticks);
         }
         if self.accumulator_us >= TICK_DURATION_US {

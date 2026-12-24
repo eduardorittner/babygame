@@ -42,8 +42,8 @@ use babygame_core::constants::*;
 use babygame_core::gear::{ItemId, HOE, ITEMS, PAINTS};
 use babygame_core::village::HOUSE_IDS;
 use babygame_core::{
-    Driver, GearCommand, GearError, GearOutcome, HouseId, ItemKind, Storage, VillageCommand,
-    VillageError, VillageOutcome, World,
+    Driver, Flight, GearCommand, GearError, GearOutcome, HouseId, ItemKind, Storage,
+    VillageCommand, VillageError, VillageOutcome, World,
 };
 
 const ACTION_BYTES: usize = 3;
@@ -70,10 +70,13 @@ const OP_ROTATE: u8 = 17;
 const OP_PLANT: u8 = 18;
 const OP_DIG: u8 = 19;
 
-/// The mount button: 0 hidden, 1 "get on", 2 "get off".
+/// The mount button: 0 hidden, 1 "get on", 2 "get off", 3 "land" (in
+/// the air), 4 "fly on" (coming down to land).
 const MOUNT_HIDDEN: u32 = 0;
 const MOUNT_CAN: u32 = 1;
 const MOUNT_RIDING: u32 = 2;
+const MOUNT_FLYING: u32 = 3;
+const MOUNT_LANDING: u32 = 4;
 
 pub struct InventoryMenu {
     mount_shown: Option<u32>,
@@ -149,7 +152,11 @@ impl InventoryMenu {
 
     /// Keeps the menus in step with the world. Call once a frame.
     pub fn sync(&mut self, world: &World) {
-        let state = if world.player.riding {
+        let state = if world.player.flight == Flight::Flying {
+            MOUNT_FLYING
+        } else if world.player.flight == Flight::Landing {
+            MOUNT_LANDING
+        } else if world.player.riding {
             MOUNT_RIDING
         } else if world.can_mount() {
             MOUNT_CAN

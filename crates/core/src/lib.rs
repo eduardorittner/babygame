@@ -45,4 +45,4 @@ pub use ports::{Clock, Entropy, InputSource, Storage, StorageError};
 pub use prng::Prng;
 pub use quest::{QuestCommand, QuestError, QuestId, QuestOutcome, QuestTitle, Stars};
 pub use village::{HouseId, VillageCommand, VillageError, VillageOutcome};
-pub use world::{TickEvents, World};
+pub use world::{Flight, TickEvents, World};

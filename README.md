@@ -85,7 +85,8 @@ determinism or the save format.
 - **Units last in names** (`velocity_y_mu_per_tick`, `TICK_DURATION_US`).
   Functions stay short. Comments say *why*.
 - **Save format changes:** bump `SAVE_VERSION`, and decide what happens to old
-  saves. Version 6 saves (before the land's areas) load with two stars
+  saves. Version 7 saves (before planes) load on the ground. Version 6
+  saves (before the land's areas) load with two stars
   counted for every quest they finished, and she is moved into the open
   land. Version 4 saves (before items) still load, with every item in the
   bag and nothing on; version 2 saves (before quests) load with no quests;
@@ -108,7 +109,7 @@ empty `seat` node where she sits.
 
 The village is in `assets/village.gltf`, designed in `xtask/src/village.rs`:
 the five houses (named by their key: `casa`, `boutique`, `garagem`,
-`pet_shop`, `acessorios`), `sala` (the room drawn inside every house), the furniture, the
+`pet_shop`, `acessorios`, `hangar`), `sala` (the room drawn inside every house), the furniture, the
 pets and the pet accessories (named by their catalog keys). These are
 simple placeholders for now. Pet accessories are in the pets' coordinates:
 all three pets share the same body, neck and head spots.
@@ -208,7 +209,7 @@ The desktop build has no menu, but it still keeps the quests in its save.
 Everything she owns is in the core (`crates/core/src/gear.rs`) and in the
 save: 6 outfits (one at a time), 6 accessories (one at a time, the
 garden hoe among them), 3
-vehicles, 8 pieces of furniture, 3 pets and 4 pet accessories. A new game
+vehicles and 3 planes, 8 pieces of furniture, 3 pets and 4 pet accessories. A new game
 starts with nothing: quests pay the bunnies, and the village's shops sell
 everything but the bunny pet, which she finds on the mountain (saves
 from before the shops keep the 14 items they had). Only
@@ -216,6 +217,8 @@ one vehicle is out at a time: summoning one parks it in front of her; she gets o
 the ground and close to it, and when she gets off it stays parked beside
 her. Each vehicle has its own top speed, acceleration and turning (the
 pink car is fastest but cannot jump; the bike and the scooter can hop).
+Planes drive like the car on the ground and fly from the runway (see
+the land, area 5).
 Riding is part of the simulation, so it is deterministic and covered by
 the golden hashes like walking.
 
@@ -223,12 +226,13 @@ The inventory menu (`web/babygame_inventory.js`, `web/inventory.css`) works
 like the quest menu: Rust sends the items as JSON after every change, and
 the menu sends back actions, which `crates/game/src/inventory.rs` turns into
 core commands. It also shows the **Subir!** / **Descer** button when she can
-get on or is riding, and an **Entrar** button at a house's door.
+get on or is riding (**Pousar** / **Voar de novo** in the air), and an
+**Entrar** button at a house's door.
 
 ## The village
 
-Five houses (`crates/core/src/village.rs`): her house and the boutique on
-the plaza at the north pole, and one shop in each of the next three areas
+Six houses (`crates/core/src/village.rs`): her house and the boutique on
+the plaza at the north pole, and one shop in each of the next four areas
 of the land (below). Their walls are solid, and she goes in through the
 door (which faces the north pole), on foot. Inside, the game shows a room
 and the house's panel (a sheet over the bottom of the screen); **Sair**
@@ -247,6 +251,9 @@ leaves.
 - **Garagem** (area 4): vehicles, 6 paints (40 bunnies each) and two
   speed upgrades (+15% top speed and a little more acceleration each,
   100 then 200 bunnies).
+- **Hangar** (area 5): planes (a pink propeller plane for 300 bunnies, a
+  lilac biplane for 450 and a black and pink jet for 650), painted and
+  upgraded like at the garage.
 
 A tall pink column stands over her house, and a pink arrow at her feet
 points to its door whenever she is more than a few steps away.
@@ -272,11 +279,17 @@ The quest menu shows it too.
 - **Area 4:** the garage, and a dirt track. Riding around it times her
   laps (a lap counts when she goes all the way round one way, on the
   dirt); the game shows the lap clock and her record.
-- **Area 5:** the south pole, open space for now.
+- **Area 5:** the hangar, and a runway 30 m long across the south pole.
+  In a plane, she drives onto the runway and speeds up: at 9 m/s she
+  takes off, and climbs to 12 m. Up there she flies over the houses and
+  can't stop (the plane keeps at least 7 m/s); **Pousar** brings her down
+  anywhere open, holding over a roof until she is past it, and **Voar
+  de novo** goes back up. Back on the ground the plane drives like a car.
 
 Everything here is a core rule, saved and covered by the golden hashes
-and the simulation. Save version 7 added the land: stars earned, the
-garden and the track.
+(`golden_flight` flies the jet) and the simulation. Save version 7 added
+the land: stars earned, the garden and the track; version 8 added the
+sky: her flight, and the planes' paint and upgrades.
 
 ## Controls
 
@@ -298,7 +311,8 @@ garden and the track.
   **Tirar** to put something on or take it off (outfits: at home), and
   **Chamar** to bring a vehicle or a pet. Then tap **Subir!** in the
   lower right corner to get on, steer with the joystick as when walking, and
-  tap **Descer** to get off.
+  tap **Descer** to get off. In a plane, speed down the runway to take
+  off, and tap **Pousar** to land.
 - **Village:** walk to a house's door (the plaza is at the north pole) and
   tap **Entrar**. The pink arrow at her feet points home.
 - **Garden:** with the hoe on (Acessórios tab), stand on a plot and tap

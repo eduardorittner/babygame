@@ -34,6 +34,8 @@
 
   const MOUNT_HIDDEN = 0;
   const MOUNT_RIDING = 2;
+  const MOUNT_FLYING = 3;
+  const MOUNT_LANDING = 4;
 
   // Names, by the item's key in the core's catalog (crates/core/src/gear.rs).
   // The pictures come from the game itself.
@@ -68,6 +70,9 @@
     capinha_pet: "Capinha de Bolinhas",
     chapeuzinho_pet: "Chapeuzinho de Festa",
     enxada: "Enxadinha de Jardim",
+    aviaozinho_rosa: "Aviãozinho Rosa",
+    biplano_lilas: "Biplano Lilás",
+    jatinho_gotico: "Jatinho Gótico",
   };
 
   const PAINT_NAMES = {
@@ -85,6 +90,7 @@
     garagem: { title: "Garagem", door: "Entrar na Garagem" },
     pet_shop: { title: "Pet Shop", door: "Entrar no Pet Shop" },
     acessorios: { title: "Ateliê de Acessórios", door: "Entrar no Ateliê" },
+    hangar: { title: "Hangar", door: "Entrar no Hangar" },
   };
 
   const TABS = [
@@ -454,7 +460,7 @@
 
     function garage() {
       const cards = state.items
-        .filter((item) => item.kind === "vehicle")
+        .filter((item) => item.kind === "vehicle" && item.shop === state.inside)
         .map((item) => {
           if (!item.owned) {
             return shopCard(item);
@@ -495,7 +501,7 @@
             false
           );
         });
-      return [section("Veículos", [cardGrid(cards)])];
+      return [section(state.inside === "hangar" ? "Aviões" : "Veículos", [cardGrid(cards)])];
     }
 
     function petShop() {
@@ -534,7 +540,7 @@
             ? [section("Roupinhas", [shop(["outfit"])])]
             : state.inside === "acessorios"
               ? [section("Acessórios", [shop(["accessory"])])]
-              : state.inside === "garagem"
+              : state.inside === "garagem" || state.inside === "hangar"
                 ? garage()
                 : petShop();
       const scroll = houseView.scrollTop;
@@ -558,8 +564,12 @@
       document.body.classList.toggle("q-open-inventory", isOpenNow);
       document.body.classList.toggle("q-open-house", inside);
       mountButton.hidden = mountState === MOUNT_HIDDEN;
-      mountButton.textContent = mountState === MOUNT_RIDING ? "Descer" : "Subir!";
-      mountButton.classList.toggle("i-mount-off", mountState === MOUNT_RIDING);
+      mountButton.textContent = {
+        [MOUNT_RIDING]: "Descer",
+        [MOUNT_FLYING]: "Pousar 🛬",
+        [MOUNT_LANDING]: "Voar de novo 🛫",
+      }[mountState] || "Subir!";
+      mountButton.classList.toggle("i-mount-off", mountState !== MOUNT_HIDDEN && mountState !== 1);
       // At a door: go in. On a garden plot: plant, or dig up (pick, once
       // it bloomed).
       const house = HOUSES[state.door];

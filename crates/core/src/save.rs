@@ -1,6 +1,6 @@
 //! Save format: fixed size, little-endian, versioned, checksummed.
 //!
-//! Layout (version 7):
+//! Layout (version 8):
 //!   magic "BBYG" | version u16 | tick u64 | prng u64
 //!   | position x,y,z i32 | forward x,y,z i32
 //!   | facing x,y,z i32 | altitude i32 | velocity_up i32 | grounded u8
@@ -15,7 +15,7 @@
 //!     (item ids, 0 for none; with no vehicle, its position and heading
 //!     are zeros)
 //!   | inside u8 (0 outside, else `HouseId::code`) | pet u8 | pet_accessory u8
-//!   | treats u8 | VEHICLES_COUNT records: paint u8 | level u8
+//!   | treats u8 | VEHICLES_COUNT_BEFORE_PLANES records: paint u8 | level u8
 //!   | PETS_COUNT happiness u8 | pet position x,y,z i32 | pet heading x,y,z i32
 //!     (zeros with no pet out)
 //!   | HOME_SLOTS records: furniture u8 | rotation u8 (zeros when empty)
@@ -25,6 +25,9 @@
 //!   | laps u32 | best_lap_ticks u32 | lap u8 (0 none, 1 a lap)
 //!     | quadrant u8 | direction i8 | quarters u8 | start_tick u64
 //!     (all zeros with no lap)
+//!   | flight u8 (0 landed, 1 flying, 2 landing)
+//!   | VEHICLES_COUNT - VEHICLES_COUNT_BEFORE_PLANES records (the planes):
+//!     paint u8 | level u8
 //!   | checksum u32
 //!
 //! The checksum is FNV-1a 32 over every byte before it. Every byte has one
@@ -32,6 +35,9 @@
 //! so a save is the world's canonical encoding and its hash is the world's
 //! state hash.
 //!
+//! Version 7 (before planes) is the version 8 layout without the sky
+//! section (flight and the planes' paint and upgrades); it loads on the
+//! ground, moved out of the hangar if she stood where it now is.
 //! Version 6 (before the land was cut into areas) is the version 7 layout
 //! without the land section. It loads with the stars of every quest it
 //! finished counted as two (medium), an empty garden and no laps, and with
@@ -50,7 +56,7 @@
 
 use crate::constants::{
     FLOWER_KINDS, GARDEN_PLOTS, HOME_SLOTS, INPUT_AXIS_MAX, PETS_COUNT, QUESTS_MAX,
-    QUEST_TITLE_BYTES_MAX, SAVE_BYTES_MAX, VEHICLES_COUNT,
+    QUEST_TITLE_BYTES_MAX, SAVE_BYTES_MAX, VEHICLES_COUNT, VEHICLES_COUNT_BEFORE_PLANES,
 };
 use crate::fixed::{normalize_wide, Vec3};
 use crate::gear::{Gear, ItemId, Pet, Vehicle, VehicleCustom};
@@ -59,10 +65,10 @@ use crate::land::{Garden, Lap, Planted, Track};
 use crate::prng::Prng;
 use crate::quest::{Quest, QuestId, QuestLog, QuestTitle, Stars};
 use crate::village::{Home, HouseId, Placed};
-use crate::world::{Player, World};
+use crate::world::{Flight, Player, World};
 
 pub const SAVE_MAGIC: [u8; 4] = *b"BBYG";
-pub const SAVE_VERSION: u16 = 7;
+pub const SAVE_VERSION: u16 = 8;
 const HEADER_BYTES: usize = 4 + 2;
 const WORLD_BYTES: usize = 8 + 8 + 12 + 12 + 12 + 4 + 4 + 1 + 8;
 /// Versions 2 and 3 stored facing in 2 bytes instead of 12.
@@ -73,8 +79,9 @@ const GEAR_BYTES: usize = 8 + 1 + 1 + 1 + 1 + 4 + 12 + 12 + 8;
 /// Version 5 stored `owned` in 4 bytes.
 const GEAR_BYTES_V5: usize = GEAR_BYTES - 4;
 const VILLAGE_BYTES: usize =
-    1 + 1 + 1 + 1 + VEHICLES_COUNT * 2 + PETS_COUNT + 12 + 12 + HOME_SLOTS * 2;
+    1 + 1 + 1 + 1 + VEHICLES_COUNT_BEFORE_PLANES * 2 + PETS_COUNT + 12 + 12 + HOME_SLOTS * 2;
 const LAND_BYTES: usize = 4 + 4 + GARDEN_PLOTS * (1 + 8) + 4 + 4 + 4 + 8;
+const SKY_BYTES: usize = 1 + (VEHICLES_COUNT - VEHICLES_COUNT_BEFORE_PLANES) * 2;
 const CHECKSUM_BYTES: usize = 4;
 pub const SAVE_BYTES: usize = HEADER_BYTES
     + WORLD_BYTES
@@ -82,8 +89,10 @@ pub const SAVE_BYTES: usize = HEADER_BYTES
     + GEAR_BYTES
     + VILLAGE_BYTES
     + LAND_BYTES
+    + SKY_BYTES
     + CHECKSUM_BYTES;
-const SAVE_BYTES_V6: usize = SAVE_BYTES - LAND_BYTES;
+const SAVE_BYTES_V7: usize = SAVE_BYTES - SKY_BYTES;
+const SAVE_BYTES_V6: usize = SAVE_BYTES_V7 - LAND_BYTES;
 const SAVE_BYTES_V5: usize =
     HEADER_BYTES + WORLD_BYTES + QUEST_LOG_BYTES + GEAR_BYTES_V5 + CHECKSUM_BYTES;
 const SAVE_BYTES_V4: usize = SAVE_BYTES_V5 - GEAR_BYTES_V5;
@@ -160,7 +169,7 @@ pub fn encode(world: &World) -> [u8; SAVE_BYTES] {
         id(gear.pet_accessory),
         gear.treats,
     ]);
-    for custom in gear.vehicle_custom {
+    for custom in &gear.vehicle_custom[..VEHICLES_COUNT_BEFORE_PLANES] {
         writer.bytes(&[custom.paint, custom.level]);
     }
     writer.bytes(&gear.pet_happiness);
@@ -200,6 +209,15 @@ pub fn encode(world: &World) -> [u8; SAVE_BYTES] {
         None => writer.length += 12,
     }
 
+    writer.bytes(&[match player.flight {
+        Flight::Landed => 0,
+        Flight::Flying => 1,
+        Flight::Landing => 2,
+    }]);
+    for custom in &gear.vehicle_custom[VEHICLES_COUNT_BEFORE_PLANES..] {
+        writer.bytes(&[custom.paint, custom.level]);
+    }
+
     let checksum = fnv1a_32(&writer.buffer[..writer.length]);
     writer.bytes(&checksum.to_le_bytes());
     assert_eq!(writer.length, SAVE_BYTES);
@@ -221,6 +239,7 @@ pub fn decode(bytes: &[u8]) -> Result<World, DecodeError> {
         4 => SAVE_BYTES_V4,
         5 => SAVE_BYTES_V5,
         6 => SAVE_BYTES_V6,
+        7 => SAVE_BYTES_V7,
         SAVE_VERSION => SAVE_BYTES,
         _ => return Err(DecodeError::Version),
     };
@@ -264,12 +283,17 @@ pub fn decode(bytes: &[u8]) -> Result<World, DecodeError> {
     } else {
         (None, Home::new())
     };
-    let (stars_earned, garden, track) = if version == SAVE_VERSION {
+    let (stars_earned, garden, track) = if version >= 7 {
         reader.land()?
     } else {
         // Before areas, nobody counted stars: count every quest as medium.
         let stars = quests.quests_completed.saturating_mul(2);
         (stars, Garden::new(), Track::default())
+    };
+    let flight = if version >= 8 {
+        reader.sky(&mut gear)?
+    } else {
+        Flight::Landed
     };
     let mut quests = quests;
     quests.stars_earned = stars_earned;
@@ -287,6 +311,7 @@ pub fn decode(bytes: &[u8]) -> Result<World, DecodeError> {
             grounded,
             riding,
             ride_speed_mu_per_tick,
+            flight,
             position_prev: position,
             forward_prev: forward,
             altitude_prev_mu: altitude_mu,
@@ -504,7 +529,7 @@ impl Reader<'_> {
             ),
         };
         let id = |byte: u8| (byte != 0).then_some(ItemId(byte));
-        for custom in gear.vehicle_custom.iter_mut() {
+        for custom in gear.vehicle_custom[..VEHICLES_COUNT_BEFORE_PLANES].iter_mut() {
             let [paint, level] = self.array::<2>();
             *custom = VehicleCustom { paint, level };
         }
@@ -532,6 +557,22 @@ impl Reader<'_> {
             };
         }
         Ok((inside, home))
+    }
+
+    /// Her flight; the planes' customizations go into `gear`. Layout
+    /// only, like `gear`.
+    fn sky(&mut self, gear: &mut Gear) -> Result<Flight, DecodeError> {
+        let flight = match self.array::<1>()[0] {
+            0 => Flight::Landed,
+            1 => Flight::Flying,
+            2 => Flight::Landing,
+            _ => return Err(DecodeError::Invalid("a flight that does not exist")),
+        };
+        for custom in gear.vehicle_custom[VEHICLES_COUNT_BEFORE_PLANES..].iter_mut() {
+            let [paint, level] = self.array::<2>();
+            *custom = VehicleCustom { paint, level };
+        }
+        Ok(flight)
     }
 
     /// Stars earned, the garden and the track. Layout only, like `gear`.
