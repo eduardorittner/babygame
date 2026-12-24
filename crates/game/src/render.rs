@@ -108,8 +108,17 @@ const ROOM_FOVY: f32 = 0.8;
 const ROOM_STAND: Vec3 = Vec3::new(0.0, 0.0, 1.9);
 const ROOM_PET: Vec3 = Vec3::new(0.8, 0.0, 2.0);
 /// The home's furniture spots: a 3 by 3 grid this far apart.
-const ROOM_SLOT_SPACING: f32 = 1.4;
+const ROOM_SLOT_SPACING: f32 = 1.25;
 const ROOM_SLOTS_Z: f32 = -0.5;
+/// Her house's wardrobe, against the left wall at the front, its doors
+/// facing into the room (+x); tapping it opens the wardrobe menu.
+const ROOM_WARDROBE: Vec3 = Vec3::new(-1.95, 0.0, 1.45);
+/// Its size: across its doors, deep and tall.
+const ROOM_WARDROBE_SIZE: Vec3 = Vec3::new(1.0, 1.7, 0.45);
+/// The table at the front right, with the "decorate" button over it.
+const ROOM_TABLE: Vec3 = Vec3::new(1.85, 0.0, 1.7);
+/// How high over the table the button floats.
+const ROOM_TABLE_BUTTON_HEIGHT: f32 = 1.25;
 
 /// Item pictures for the menus, rendered once at startup.
 const THUMBNAIL_PIXELS: u32 = 128;
@@ -642,6 +651,15 @@ fn draw_room(scene: &Scene, world: &World, house: HouseId) {
         draw_part(part, &part.local, light, &scene.outline, None);
     }
     if house == HouseId::Home {
+        let wardrobe = Mat4::from_translation(ROOM_WARDROBE)
+            * Mat4::from_rotation_y(std::f32::consts::FRAC_PI_2);
+        for (_, part) in scene.village.children_of("guarda_roupa") {
+            draw_part(part, &(wardrobe * part.local), light, &scene.outline, None);
+        }
+        let table = Mat4::from_translation(ROOM_TABLE);
+        for (_, part) in scene.village.children_of("mesa_projetos") {
+            draw_part(part, &(table * part.local), light, &scene.outline, None);
+        }
         for (slot, placed) in world.home.slots.iter().enumerate() {
             let Some(placed) = placed else {
                 continue;
@@ -676,6 +694,45 @@ fn draw_room(scene: &Scene, world: &World, house: HouseId) {
         .flatten()
     {
         draw_worn(scene, item_key(worn), &globals, light);
+    }
+}
+
+/// Where the wardrobe and the table's button are on screen in her house,
+/// as fractions of the screen (0 at the left and top, 1 at the right and
+/// bottom), for the menu's buttons over them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HomeSpots {
+    /// The wardrobe's box: left, top, right, bottom.
+    pub wardrobe: [f32; 4],
+    /// The point over the table.
+    pub table: [f32; 2],
+}
+
+pub fn home_spots() -> HomeSpots {
+    let matrix = RoomCamera::new().matrix;
+    let project = |point: Vec3| {
+        let clip = matrix * point.extend(1.0);
+        [(clip.x / clip.w + 1.0) / 2.0, (1.0 - clip.y / clip.w) / 2.0]
+    };
+    // The wardrobe stands turned a quarter: its width runs along z.
+    let size = ROOM_WARDROBE_SIZE;
+    let mut wardrobe = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+    for x in [-size.z / 2.0, size.z / 2.0] {
+        for y in [0.0, size.y] {
+            for z in [-size.x / 2.0, size.x / 2.0] {
+                let [sx, sy] = project(ROOM_WARDROBE + vec3(x, y, z));
+                wardrobe = [
+                    wardrobe[0].min(sx),
+                    wardrobe[1].min(sy),
+                    wardrobe[2].max(sx),
+                    wardrobe[3].max(sy),
+                ];
+            }
+        }
+    }
+    HomeSpots {
+        wardrobe,
+        table: project(ROOM_TABLE + Vec3::Y * ROOM_TABLE_BUTTON_HEIGHT),
     }
 }
 

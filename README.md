@@ -238,9 +238,10 @@ door (which faces the north pole), on foot. Inside, the game shows a room
 and the house's panel (a sheet over the bottom of the screen); **Sair**
 leaves.
 
-- **Minha Casinha** (her home, area 1): a 3 by 3 grid of spots to
-  decorate with furniture (place, turn, put away), the furniture shop,
-  and the wardrobe. Outfits only change here; accessories change
+- **Minha Casinha** (her home, area 1): her room has a wardrobe and a
+  table. Tap the wardrobe to change outfits; tap "Decorar ✨" over the
+  table for the furniture menu: a 3 by 3 grid of spots to decorate
+  (place, turn, put away) and the furniture shop. Outfits only change here; accessories change
   anywhere.
 - **Boutique** (area 1): outfits.
 - **Pet Shop** (area 2): a kitten and a puppy, 4 pet accessories, and

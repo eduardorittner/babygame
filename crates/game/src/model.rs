@@ -235,7 +235,9 @@ mod tests {
         for house in babygame_core::village::HOUSE_IDS {
             assert!(village.children_of(house.key()).next().is_some());
         }
-        assert!(village.children_of("sala").next().is_some());
+        for room_piece in ["sala", "guarda_roupa", "mesa_projetos"] {
+            assert!(village.children_of(room_piece).next().is_some());
+        }
         for item in &ITEMS {
             let model = match item.kind {
                 ItemKind::Outfit | ItemKind::Accessory | ItemKind::Vehicle => &items,

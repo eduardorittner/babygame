@@ -112,6 +112,9 @@
   let tab = 0;
   // At home: the furniture spot being decorated.
   let chosenSlot = null;
+  // At home: which menu is open, the wardrobe or the furniture one (null:
+  // neither, she looks around the room).
+  let homeMenu = null;
 
   function send(op, a, b) {
     queue.push(new Uint8Array([op, a || 0, b || 0]));
@@ -264,7 +267,54 @@
       }
     });
 
-    document.body.append(backdrop, panel, housePanel, mountButton, doorButton);
+    // At home, over the room: the wardrobe itself is a button, and so is
+    // the one over the table. Rust sends where they are on screen.
+    const wardrobeSpot = element(
+      "button",
+      {
+        class: "h-spot h-wardrobe",
+        type: "button",
+        "aria-label": "Abrir o guarda-roupa",
+        hidden: "",
+        onclick: () => openHomeMenu("wardrobe"),
+      },
+      [element("span", { class: "h-spot-tag q-paper", text: "Guarda-roupa 👗" })]
+    );
+    const tableSpot = element("button", {
+      class: "q-primary h-spot h-table",
+      type: "button",
+      text: "Decorar ✨",
+      hidden: "",
+      onclick: () => openHomeMenu("furniture"),
+    });
+
+    function openHomeMenu(menu) {
+      homeMenu = homeMenu === menu ? null : menu;
+      chosenSlot = null;
+      houseView.scrollTop = 0;
+      render();
+    }
+
+    function placeSpots() {
+      const room = state.inside === "casa" ? state.room : null;
+      wardrobeSpot.hidden = !room;
+      tableSpot.hidden = !room;
+      if (!room) {
+        return;
+      }
+      const [left, top, right, bottom] = room.wardrobe;
+      Object.assign(wardrobeSpot.style, {
+        left: `${left * 100}%`,
+        top: `${top * 100}%`,
+        width: `${(right - left) * 100}%`,
+        height: `${(bottom - top) * 100}%`,
+      });
+      wardrobeSpot.classList.toggle("h-spot-chosen", homeMenu === "wardrobe");
+      Object.assign(tableSpot.style, { left: `${room.table[0] * 100}%`, top: `${room.table[1] * 100}%` });
+      tableSpot.classList.toggle("h-spot-chosen", homeMenu === "furniture");
+    }
+
+    document.body.append(backdrop, panel, housePanel, wardrobeSpot, tableSpot, mountButton, doorButton);
 
     function setOpen(open) {
       isOpenNow = open;
@@ -404,7 +454,38 @@
       );
     }
 
+    // Her house: the wardrobe or the furniture menu, whichever she opened
+    // by tapping the wardrobe or the button over the table.
     function home() {
+      const back = element("button", {
+        class: "q-secondary i-action h-back",
+        type: "button",
+        text: "← Voltar",
+        onclick: () => openHomeMenu(null),
+      });
+      if (homeMenu === "wardrobe") {
+        const outfits = state.items.filter((item) => item.kind === "outfit" && item.owned);
+        return [
+          back,
+          section("Guarda-roupa", [
+            outfits.length === 0
+              ? element("p", { class: "i-hint q-paper", text: "Nenhuma roupinha ainda. Tem na Boutique!" })
+              : cardGrid(outfits.map((item) => card(item, [bagAction(item)], item.out))),
+          ]),
+        ];
+      }
+      if (homeMenu === "furniture") {
+        return [back, section("Decorar", decorate()), section("Loja de móveis", [shop(["furniture"])])];
+      }
+      return [
+        element("p", {
+          class: "i-hint q-paper h-welcome",
+          text: "Que casinha linda! Toca no guarda-roupa pra trocar de roupinha, ou em Decorar ✨ em cima da mesa pra arrumar tudo.",
+        }),
+      ];
+    }
+
+    function decorate() {
       const slots = state.home.map((placed, slot) => {
         const item = placed ? itemById(placed[0]) : null;
         const chosen = slot === chosenSlot;
@@ -422,40 +503,30 @@
           [item ? picture(item) : element("span", { class: "h-slot-empty", text: "+" })]
         );
       });
-      const decorate = [element("div", { class: "h-slots" }, slots)];
-      if (chosenSlot !== null) {
-        const placed = state.home[chosenSlot];
-        if (placed) {
-          decorate.push(
-            element("div", { class: "h-row" }, [
-              button("Girar ↻", "q-secondary", OP_ROTATE, chosenSlot),
-              button("Guardar", "q-secondary", OP_REMOVE, chosenSlot),
-            ])
-          );
-        }
-        const furniture = state.items.filter((item) => item.kind === "furniture" && item.owned);
-        decorate.push(
-          furniture.length === 0
-            ? element("p", { class: "i-hint q-paper", text: "Você ainda não tem móveis. Compra aqui embaixo!" })
-            : cardGrid(
-                furniture.map((item) =>
-                  card(item, [button("Colocar aqui", "q-primary", OP_PLACE, item.id, chosenSlot)], item.out)
-                )
-              )
-        );
-      } else {
-        decorate.push(element("p", { class: "i-hint q-paper", text: "Toca num cantinho pra decorar." }));
+      const parts = [element("div", { class: "h-slots" }, slots)];
+      if (chosenSlot === null) {
+        parts.push(element("p", { class: "i-hint q-paper", text: "Toca num cantinho pra decorar." }));
+        return parts;
       }
-      const outfits = state.items.filter((item) => item.kind === "outfit" && item.owned);
-      return [
-        section("Decorar", decorate),
-        section("Guarda-roupa", [
-          outfits.length === 0
-            ? element("p", { class: "i-hint q-paper", text: "Nenhuma roupinha ainda. Tem na Boutique!" })
-            : cardGrid(outfits.map((item) => card(item, [bagAction(item)], item.out))),
-        ]),
-        section("Loja de móveis", [shop(["furniture"])]),
-      ];
+      if (state.home[chosenSlot]) {
+        parts.push(
+          element("div", { class: "h-row" }, [
+            button("Girar ↻", "q-secondary", OP_ROTATE, chosenSlot),
+            button("Guardar", "q-secondary", OP_REMOVE, chosenSlot),
+          ])
+        );
+      }
+      const furniture = state.items.filter((item) => item.kind === "furniture" && item.owned);
+      parts.push(
+        furniture.length === 0
+          ? element("p", { class: "i-hint q-paper", text: "Você ainda não tem móveis. Compra aqui embaixo!" })
+          : cardGrid(
+              furniture.map((item) =>
+                card(item, [button("Colocar aqui", "q-primary", OP_PLACE, item.id, chosenSlot)], item.out)
+              )
+            )
+      );
+      return parts;
     }
 
     function garage() {
@@ -557,7 +628,9 @@
       }
       if (!inside || state.inside !== "casa") {
         chosenSlot = null;
+        homeMenu = null;
       }
+      placeSpots();
       panel.classList.toggle("q-visible", isOpenNow);
       backdrop.classList.toggle("q-visible", isOpenNow);
       housePanel.classList.toggle("q-visible", inside);

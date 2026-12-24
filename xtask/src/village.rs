@@ -2,7 +2,9 @@
 //! game shows inside them, furniture, pets and pet accessories.
 //!
 //! Each model's name is its key: the house keys of
-//! `babygame_core::village::HouseId::key`, "sala" for the room, and item
+//! `babygame_core::village::HouseId::key`, "sala" for the room (with
+//! "guarda_roupa", her wardrobe, and "mesa_projetos", the table where she
+//! plans her decorating, which are always in her house), and item
 //! keys from `babygame_core::gear::ITEMS` for the rest. Everything stands
 //! on the ground at its origin with its front toward +Z; a house's front
 //! is the side with the door. Pet accessories are in the pets'
@@ -43,6 +45,8 @@ pub fn models() -> Vec<(&'static str, Vec<Part>)> {
         ("acessorios", house(CREAM, LILAC, HOT_PINK, Sign::Ring)),
         ("hangar", house(SKY_BLUE, WHITE, PINK, Sign::Wings)),
         ("sala", sala()),
+        ("guarda_roupa", guarda_roupa()),
+        ("mesa_projetos", mesa_projetos()),
         ("cama_nuvem", cama_nuvem()),
         ("sofa_coracao", sofa_coracao()),
         ("mesinha_cha", mesinha_cha()),
@@ -245,6 +249,69 @@ fn sofa_coracao() -> Vec<Part> {
         0.05,
         &regions,
         HOT_PINK,
+    )
+}
+
+/// Her wardrobe: 1 m wide, 1.7 m tall and 0.45 m deep, two pink doors.
+fn guarda_roupa() -> Vec<Part> {
+    let body = slab([0.0, 0.85, 0.0], [0.5, 0.85, 0.225]);
+    let knobs: Vec<Field> = [0.06, -0.06]
+        .into_iter()
+        .map(|x| ellipsoid([x, 0.95, 0.235], [0.035, 0.035, 0.03]))
+        .collect();
+    let knobs = union(knobs);
+    let crown = heart([0.0, 1.86, 0.0], 0.28, 0.07);
+    let doors = union(
+        [0.245, -0.245]
+            .into_iter()
+            .map(|x| slab([x, 0.88, 0.21], [0.2, 0.7, 0.04]))
+            .collect(),
+    );
+    let field = union(vec![body, knobs.clone(), crown.clone()]);
+    let regions = [
+        (grown(knobs, 0.005), HOT_PINK),
+        (grown(crown, 0.005), HOT_PINK),
+        (doors, PINK),
+    ];
+    solid(
+        &field,
+        [-0.6, -0.05, -0.32],
+        [0.6, 2.05, 0.32],
+        0.035,
+        &regions,
+        WHITE,
+    )
+}
+
+/// The table she plans her decorating at: 0.6 m across, 0.8 m long (along
+/// z), with a lilac notebook and a vase on it.
+fn mesa_projetos() -> Vec<Part> {
+    let top = slab([0.0, 0.66, 0.0], [0.3, 0.04, 0.4]);
+    let legs: Vec<Field> = [[0.24, 0.33], [-0.24, 0.33], [0.24, -0.33], [-0.24, -0.33]]
+        .into_iter()
+        .map(|[x, z]| round_cone([x, 0.0, z], [x, 0.64, z], 0.035, 0.035))
+        .collect();
+    let notebook = slab([0.02, 0.715, 0.1], [0.13, 0.016, 0.17]);
+    let vase = ellipsoid([-0.02, 0.78, -0.24], [0.07, 0.09, 0.07]);
+    let flower = ellipsoid([-0.02, 0.9, -0.24], [0.06, 0.05, 0.06]);
+    let field = union(vec![
+        smooth_union(0.03, vec![top, union(legs)]),
+        notebook.clone(),
+        vase.clone(),
+        flower.clone(),
+    ]);
+    let regions = [
+        (grown(notebook, 0.005), LILAC),
+        (grown(vase, 0.005), MINT),
+        (grown(flower, 0.005), HOT_PINK),
+    ];
+    solid(
+        &field,
+        [-0.4, -0.05, -0.5],
+        [0.4, 1.0, 0.5],
+        0.03,
+        &regions,
+        WOOD_LIGHT,
     )
 }
 

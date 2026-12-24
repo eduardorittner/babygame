@@ -80,6 +80,8 @@ const MOUNT_LANDING: u32 = 4;
 
 pub struct InventoryMenu {
     mount_shown: Option<u32>,
+    /// Where the wardrobe and the table are on screen, in her house.
+    spots: Option<crate::render::HomeSpots>,
     /// The state last sent.
     state_shown: String,
 }
@@ -95,6 +97,7 @@ impl InventoryMenu {
     pub fn new() -> InventoryMenu {
         InventoryMenu {
             mount_shown: None,
+            spots: None,
             state_shown: String::new(),
         }
     }
@@ -150,8 +153,10 @@ impl InventoryMenu {
         requests
     }
 
-    /// Keeps the menus in step with the world. Call once a frame.
-    pub fn sync(&mut self, world: &World) {
+    /// Keeps the menus in step with the world. Call once a frame, with
+    /// where the wardrobe and the table are when she is home.
+    pub fn sync(&mut self, world: &World, spots: Option<crate::render::HomeSpots>) {
+        self.spots = spots;
         let state = if world.player.flight == Flight::Flying {
             MOUNT_FLYING
         } else if world.player.flight == Flight::Landing {
@@ -171,7 +176,7 @@ impl InventoryMenu {
     }
 
     fn show(&mut self, world: &World, feedback: Option<&str>) {
-        let state = state_json(world);
+        let state = state_json(world, self.spots);
         if feedback.is_none() && state == self.state_shown {
             return;
         }
@@ -241,8 +246,19 @@ fn list(values: impl IntoIterator<Item = String>) -> String {
     values.into_iter().collect::<Vec<_>>().join(",")
 }
 
+/// Where the wardrobe and the table are, as JSON, or null.
+fn room_json(spots: Option<crate::render::HomeSpots>) -> String {
+    spots.map_or("null".to_owned(), |spots| {
+        let [left, top, right, bottom] = spots.wardrobe;
+        let [x, y] = spots.table;
+        format!(
+            "{{\"wardrobe\":[{left:.4},{top:.4},{right:.4},{bottom:.4}],\"table\":[{x:.4},{y:.4}]}}"
+        )
+    })
+}
+
 /// The menus' whole state. Keys come from the catalogs: plain ASCII.
-fn state_json(world: &World) -> String {
+fn state_json(world: &World, spots: Option<crate::render::HomeSpots>) -> String {
     let gear = &world.gear;
     let items = list(ITEMS.iter().map(|item| {
         let out = gear.is_worn(item.id)
@@ -291,7 +307,7 @@ fn state_json(world: &World) -> String {
          \"treats_max\":{TREATS_MAX},\"treat_pack\":{TREATS_PER_PACK},\
          \"treat_pack_price\":{TREAT_PACK_PRICE_COINS},\"paint_price\":{PAINT_PRICE_COINS},\
          \"upgrade_prices\":[{upgrade_prices}],\"happiness_max\":{PET_HAPPINESS_MAX},\
-         \"plot\":{},\"growing\":{growing},\"hoe\":{},\"hoe_owned\":{}}}",
+         \"plot\":{},\"growing\":{growing},\"hoe\":{},\"hoe_owned\":{},\"room\":{}}}",
         world.quests.coins,
         world.player.riding,
         house_json(world.inside),
@@ -300,6 +316,7 @@ fn state_json(world: &World) -> String {
         plot.map_or("null".to_owned(), |plot| plot.to_string()),
         gear.accessory == Some(HOE),
         gear.owns(HOE),
+        room_json(spots),
     )
 }
 
@@ -566,7 +583,7 @@ mod tests {
         world.gear.give(bag);
         let command = GearCommand::Wear { item: bag };
         let feedback = gear_feedback(command, world.apply_gear(command));
-        let json = state_json(&world);
+        let json = state_json(&world, None);
         assert_eq!(json.matches("\"key\":").count(), ITEMS.len());
         assert!(
             json.contains(

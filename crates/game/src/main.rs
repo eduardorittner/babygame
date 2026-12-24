@@ -63,7 +63,9 @@ async fn main() {
         } else {
             driver.frame(&mut clock, &mut input, &mut storage)
         };
-        inventory_menu.sync(driver.world());
+        let spots =
+            (driver.world().inside == Some(babygame_core::HouseId::Home)).then(render::home_spots);
+        inventory_menu.sync(driver.world(), spots);
         if driver.world().quests.coins != coins {
             // Spent in a shop: the quest menu shows the coins too.
             quest_menu.refresh(&driver);
