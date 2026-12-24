@@ -110,8 +110,11 @@ empty `seat` node where she sits.
 The village is in `assets/village.gltf`, designed in `xtask/src/village.rs`:
 the five houses (named by their key: `casa`, `boutique`, `garagem`,
 `pet_shop`, `acessorios`, `hangar`), `sala` (the room drawn inside every house), the furniture, the
-pets and the pet accessories (named by their catalog keys). These are
-simple placeholders for now. Pet accessories are in the pets' coordinates:
+pets and the pet accessories (named by their catalog keys). The houses
+are built face by face (`xtask/src/blocks.rs`): straight walls on a stone
+base that sinks into the planet's curve, a gabled roof resting on the
+gables, recessed doors and windows. The rest are simple placeholders for
+now. Pet accessories are in the pets' coordinates:
 all three pets share the same body, neck and head spots.
 
 The menus show each item's real model: the game renders a picture of every

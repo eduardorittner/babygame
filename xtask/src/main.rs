@@ -8,6 +8,7 @@
 //! ```
 
 mod assets;
+mod blocks;
 mod character;
 mod items;
 mod json;

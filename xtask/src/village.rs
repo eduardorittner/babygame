@@ -11,11 +11,13 @@
 //! coordinates: all three pets share the same body, neck and head spots,
 //! so one collar fits them all.
 //!
-//! These are placeholders in the game's style, simple on purpose: the
-//! village works first, prettier models can come later.
+//! The houses are built of flat faces (`blocks.rs`) so their walls, roofs
+//! and frames keep sharp edges; the rest are sampled smooth surfaces, simple
+//! placeholders in the game's style.
 
 use std::rc::Rc;
 
+use crate::blocks::{Blocks, Rect, Wall};
 use crate::character::Part;
 use crate::items::{
     above, bead, below, both, dots, grown, heart, minus, painted, part, slab, smooth_both, stripes,
@@ -38,12 +40,30 @@ const BEIGE: Color = [0.86, 0.66, 0.42];
 
 pub fn models() -> Vec<(&'static str, Vec<Part>)> {
     vec![
-        ("casa", house(PASTEL, PINK, WHITE, Sign::Heart)),
-        ("boutique", house(WHITE, LILAC, HOT_PINK, Sign::Bow)),
-        ("garagem", house(MINT, STONE, LEMON, Sign::Wheel)),
-        ("pet_shop", house(LEMON, WOOD, PINK, Sign::Paw)),
-        ("acessorios", house(CREAM, LILAC, HOT_PINK, Sign::Ring)),
-        ("hangar", house(SKY_BLUE, WHITE, PINK, Sign::Wings)),
+        (
+            "casa",
+            house(look(PASTEL, PINK, WHITE, WHITE, HOT_PINK), Sign::Heart),
+        ),
+        (
+            "boutique",
+            house(look(WHITE, LILAC, HOT_PINK, LILAC, HOT_PINK), Sign::Bow),
+        ),
+        (
+            "garagem",
+            house(look(MINT, STONE, LEMON, WHITE, LEMON), Sign::Wheel),
+        ),
+        (
+            "pet_shop",
+            house(look(LEMON, WOOD, PINK, WHITE, PINK), Sign::Paw),
+        ),
+        (
+            "acessorios",
+            house(look(CREAM, LILAC, HOT_PINK, WHITE, LILAC), Sign::Ring),
+        ),
+        (
+            "hangar",
+            house(look(SKY_BLUE, WHITE, PINK, WHITE, WHITE), Sign::Wings),
+        ),
         ("sala", sala()),
         ("guarda_roupa", guarda_roupa()),
         ("mesa_projetos", mesa_projetos()),
@@ -112,13 +132,426 @@ enum Sign {
     Wings,
 }
 
-/// A house about 4.4 m wide (the game's walls are a 3 m circle): rounded
-/// walls, a round roof, a door and two windows at the front, and a sign.
-fn house(wall: Color, roof: Color, trim: Color, sign: Sign) -> Vec<Part> {
-    let walls = slab([0.0, 1.3, 0.0], [2.2, 1.3, 2.2]);
-    let roof_field = both(ellipsoid([0.0, 2.35, 0.0], [2.6, 1.7, 2.6]), above(2.35));
-    let at = [0.0, 2.75, 2.25];
-    let sign_field: Field = match sign {
+/// A house's colors; the sign is in the trim's color, or pink on a
+/// white trim.
+fn look(wall: Color, roof: Color, trim: Color, frame: Color, door: Color) -> Look {
+    let sign = if trim == WHITE { HOT_PINK } else { trim };
+    Look {
+        wall,
+        roof,
+        trim,
+        frame,
+        door,
+        sign,
+    }
+}
+
+/// A house's colors.
+#[derive(Clone, Copy)]
+struct Look {
+    wall: Color,
+    roof: Color,
+    /// Corner boards, the band under the eaves, the roof's edges.
+    trim: Color,
+    /// Around the door and the windows.
+    frame: Color,
+    door: Color,
+    sign: Color,
+}
+
+/// Half the walls' width (along X) and depth (along Z).
+const HOUSE_HALF_WIDTH: f64 = 2.1;
+const HOUSE_HALF_DEPTH: f64 = 1.9;
+/// The stone base: its top, and how far it sinks below the origin. The
+/// planet is 38 m round, so a house's corners stand about 13 cm above the
+/// ground under its center; the base reaches down past that.
+const PLINTH_TOP: f64 = 0.3;
+const PLINTH_BOTTOM: f64 = -0.45;
+const PLINTH_LEDGE: f64 = 0.07;
+const WALL_TOP: f64 = 2.5;
+/// The roof's underside at the ridge: it rests on the gables.
+const RIDGE: f64 = 4.2;
+const ROOF_THICKNESS: f64 = 0.18;
+const EAVE_OVERHANG: f64 = 0.4;
+const GABLE_OVERHANG: f64 = 0.3;
+const PLINTH: Color = [0.55, 0.48, 0.52];
+const PLINTH_LIGHT: Color = [0.72, 0.66, 0.69];
+
+fn shade(color: Color, factor: f64) -> Color {
+    color.map(|c| c * factor)
+}
+
+/// A house about 4.2 m wide (the game's walls are a 3 m circle): straight
+/// walls on a stone base, a gabled roof resting on them, a recessed door
+/// and windows with frames and sills, and a sign on the front gable.
+fn house(look: Look, sign: Sign) -> Vec<Part> {
+    let (w, d) = (HOUSE_HALF_WIDTH, HOUSE_HALF_DEPTH);
+    let wide_door = matches!(sign, Sign::Wheel | Sign::Wings);
+    let mut b = Blocks::new();
+
+    b.cuboid(
+        [-w - PLINTH_LEDGE, PLINTH_BOTTOM, -d - PLINTH_LEDGE],
+        [w + PLINTH_LEDGE, PLINTH_TOP, d + PLINTH_LEDGE],
+        PLINTH,
+    );
+
+    let height = WALL_TOP - PLINTH_TOP;
+    let walls = [
+        Wall {
+            origin: [-w, PLINTH_TOP, d],
+            along: [1.0, 0.0, 0.0],
+            up: [0.0, 1.0, 0.0],
+            width: 2.0 * w,
+            height,
+        },
+        Wall {
+            origin: [w, PLINTH_TOP, d],
+            along: [0.0, 0.0, -1.0],
+            up: [0.0, 1.0, 0.0],
+            width: 2.0 * d,
+            height,
+        },
+        Wall {
+            origin: [w, PLINTH_TOP, -d],
+            along: [-1.0, 0.0, 0.0],
+            up: [0.0, 1.0, 0.0],
+            width: 2.0 * w,
+            height,
+        },
+        Wall {
+            origin: [-w, PLINTH_TOP, -d],
+            along: [0.0, 0.0, 1.0],
+            up: [0.0, 1.0, 0.0],
+            width: 2.0 * d,
+            height,
+        },
+    ];
+    let reveal = shade(look.wall, 0.82);
+    for (index, wall) in walls.iter().enumerate() {
+        let middle = wall.width * 0.5;
+        let window = |center: f64| Rect {
+            left: center - 0.36,
+            right: center + 0.36,
+            bottom: 0.75,
+            top: 1.6,
+        };
+        let mut windows = Vec::new();
+        let mut door = None;
+        if index == 0 {
+            let half = if wide_door { 1.25 } else { 0.5 };
+            door = Some(Rect {
+                left: middle - half,
+                right: middle + half,
+                bottom: 0.0,
+                top: if wide_door { 1.85 } else { 1.7 },
+            });
+            if !wide_door {
+                windows = vec![window(middle - 1.3), window(middle + 1.3)];
+            }
+        } else {
+            windows = vec![window(middle)];
+        }
+        let mut openings: Vec<(Rect, Color)> = windows.iter().map(|&r| (r, GLASS)).collect();
+        openings.extend(door.map(|r| (r, look.door)));
+        b.wall_with_openings(wall, &openings, 0.14, look.wall, reveal);
+        for &r in &windows {
+            window_frame(&mut b, wall, r, look, index == 0);
+        }
+        if let Some(r) = door {
+            door_frame(&mut b, wall, r, look, wide_door);
+        }
+    }
+
+    // Corner boards, and the band under the eaves.
+    for (x, z) in [(w, d), (-w, d), (w, -d), (-w, -d)] {
+        let (sx, sz) = (x.signum(), z.signum());
+        let (x0, x1) = (x - sx * 0.12, x + sx * 0.04);
+        let (z0, z1) = (z - sz * 0.12, z + sz * 0.04);
+        b.cuboid(
+            [x0.min(x1), PLINTH_TOP, z0.min(z1)],
+            [x0.max(x1), WALL_TOP, z0.max(z1)],
+            look.trim,
+        );
+    }
+    b.cuboid(
+        [-w - 0.03, WALL_TOP - 0.16, -d - 0.03],
+        [w + 0.03, WALL_TOP, d + 0.03],
+        look.trim,
+    );
+
+    // The gables, exactly under the roof.
+    for z in [d, -d] {
+        b.polygon(
+            &[[-w, WALL_TOP, z], [w, WALL_TOP, z], [0.0, RIDGE, z]],
+            [0.0, 0.0, z.signum()],
+            look.wall,
+        );
+    }
+
+    // The roof: two panels whose undersides lie on the gables' slopes.
+    let slope = (RIDGE - WALL_TOP) / w;
+    let eave_x = w + EAVE_OVERHANG;
+    let eave_y = RIDGE - slope * eave_x;
+    let end_z = d + GABLE_OVERHANG;
+    let lift = [0.0, ROOF_THICKNESS * (1.0 + slope * slope).sqrt(), 0.0];
+    for side in [1.0, -1.0] {
+        b.raised(
+            [
+                [0.0, RIDGE, -end_z],
+                [0.0, RIDGE, end_z],
+                [side * eave_x, eave_y, end_z],
+                [side * eave_x, eave_y, -end_z],
+            ],
+            lift,
+            look.roof,
+            shade(look.roof, 0.7),
+            look.trim,
+        );
+    }
+    let ridge_top = RIDGE + lift[1];
+    // Rows of shingles: a thin lip across each panel every so often.
+    let courses = 5;
+    for side in [1.0, -1.0] {
+        for k in 1..=courses {
+            let x = eave_x * f64::from(k) / f64::from(courses) - 0.02;
+            let y = RIDGE - slope * x + lift[1];
+            let (x0, x1) = (x - 0.09, x);
+            let y0 = y + slope * 0.09;
+            b.raised(
+                [
+                    [side * x0, y0, -end_z],
+                    [side * x0, y0, end_z],
+                    [side * x1, y, end_z],
+                    [side * x1, y, -end_z],
+                ],
+                [0.0, 0.035, 0.0],
+                shade(look.roof, 0.88),
+                look.roof,
+                shade(look.roof, 0.75),
+            );
+        }
+    }
+    b.cuboid(
+        [-0.12, ridge_top - 0.1, -end_z - 0.03],
+        [0.12, ridge_top + 0.07, end_z + 0.03],
+        look.trim,
+    );
+    if matches!(sign, Sign::Heart) {
+        // Her house has a chimney.
+        let (x0, x1, z0, z1) = (0.75, 1.2, -1.05, -0.6);
+        let foot = RIDGE - slope * x1;
+        b.cuboid([x0, foot, z0], [x1, ridge_top + 0.35, z1], WHITE);
+        b.cuboid(
+            [x0 - 0.06, ridge_top + 0.35, z0 - 0.06],
+            [x1 + 0.06, ridge_top + 0.47, z1 + 0.06],
+            look.roof,
+        );
+    }
+
+    // A step up to the door.
+    let step_half = if wide_door { 1.45 } else { 0.75 };
+    b.cuboid(
+        [-step_half, PLINTH_BOTTOM, d + PLINTH_LEDGE],
+        [step_half, PLINTH_TOP - 0.14, d + 0.55],
+        PLINTH_LIGHT,
+    );
+
+    let at = [0.0, WALL_TOP + 0.62, d + 0.14];
+    let sign_field = sign_shape(sign, at);
+    let sign_piece = painted(
+        &sign_field,
+        add(at, [-0.75, -0.65, -0.3]),
+        add(at, [0.75, 0.65, 0.3]),
+        0.03,
+        &[],
+        look.sign,
+    );
+    vec![part(
+        "body",
+        [0.0; 3],
+        vec![("painted", b.finish()), sign_piece],
+    )]
+}
+
+/// A window's frame on the wall, the cross in its glass, a sill, and on
+/// the front a flower box under it.
+fn window_frame(b: &mut Blocks, wall: &Wall, r: Rect, look: Look, flowers: bool) {
+    let f = 0.07;
+    let depth = 0.14;
+    let frame = |b: &mut Blocks, rect: Rect, out: f64| b.on_wall(wall, rect, 0.0, out, look.frame);
+    frame(
+        b,
+        Rect {
+            left: r.left - f,
+            right: r.left,
+            ..r
+        },
+        0.04,
+    );
+    frame(
+        b,
+        Rect {
+            left: r.right,
+            right: r.right + f,
+            ..r
+        },
+        0.04,
+    );
+    frame(
+        b,
+        Rect {
+            left: r.left - f - 0.03,
+            right: r.right + f + 0.03,
+            bottom: r.top,
+            top: r.top + f + 0.02,
+        },
+        0.06,
+    );
+    let (cu, cv) = ((r.left + r.right) * 0.5, (r.bottom + r.top) * 0.5);
+    let bar = 0.025;
+    b.on_wall(
+        wall,
+        Rect {
+            left: cu - bar,
+            right: cu + bar,
+            ..r
+        },
+        -depth,
+        -depth + 0.03,
+        look.frame,
+    );
+    b.on_wall(
+        wall,
+        Rect {
+            bottom: cv - bar,
+            top: cv + bar,
+            ..r
+        },
+        -depth,
+        -depth + 0.03,
+        look.frame,
+    );
+    let sill = Rect {
+        left: r.left - f - 0.06,
+        right: r.right + f + 0.06,
+        bottom: r.bottom - 0.07,
+        top: r.bottom,
+    };
+    b.on_wall(wall, sill, -depth, 0.12, look.frame);
+    if flowers {
+        let box_rect = Rect {
+            left: r.left - 0.02,
+            right: r.right + 0.02,
+            bottom: r.bottom - 0.32,
+            top: r.bottom - 0.08,
+        };
+        b.on_wall(wall, box_rect, 0.0, 0.22, look.door);
+        let soil = Rect {
+            bottom: box_rect.top,
+            top: box_rect.top + 0.05,
+            ..box_rect
+        };
+        b.on_wall(wall, soil, 0.13, 0.2, LEAF);
+        let count = 5;
+        let span = box_rect.right - box_rect.left - 0.1;
+        for i in 0..count {
+            let u = box_rect.left + 0.05 + span * (f64::from(i) + 0.5) / f64::from(count);
+            let color = if i % 2 == 0 { HOT_PINK } else { WHITE };
+            let bloom = Rect {
+                left: u - 0.045,
+                right: u + 0.045,
+                bottom: soil.top,
+                top: soil.top + 0.09,
+            };
+            b.on_wall(wall, bloom, 0.12, 0.21, color);
+        }
+    }
+}
+
+/// The door's frame, and on the door its panels and knob (or, on a wide
+/// door, the slats of a rolling door) and a little roof over it.
+fn door_frame(b: &mut Blocks, wall: &Wall, r: Rect, look: Look, wide: bool) {
+    let f = 0.1;
+    let depth = 0.14;
+    let frame = |b: &mut Blocks, rect: Rect, out: f64| b.on_wall(wall, rect, 0.0, out, look.frame);
+    frame(
+        b,
+        Rect {
+            left: r.left - f,
+            right: r.left,
+            ..r
+        },
+        0.05,
+    );
+    frame(
+        b,
+        Rect {
+            left: r.right,
+            right: r.right + f,
+            ..r
+        },
+        0.05,
+    );
+    frame(
+        b,
+        Rect {
+            left: r.left - f - 0.04,
+            right: r.right + f + 0.04,
+            bottom: r.top,
+            top: r.top + f + 0.04,
+        },
+        0.07,
+    );
+    let panel = shade(look.door, 0.85);
+    if wide {
+        let mut v = 0.12;
+        while v + 0.1 < r.top {
+            let slat = Rect {
+                left: r.left + 0.04,
+                right: r.right - 0.04,
+                bottom: v,
+                top: v + 0.1,
+            };
+            b.on_wall(wall, slat, -depth, -depth + 0.025, panel);
+            v += 0.24;
+        }
+        return;
+    }
+    let inset = |bottom: f64, top: f64| Rect {
+        left: r.left + 0.12,
+        right: r.right - 0.12,
+        bottom,
+        top,
+    };
+    b.on_wall(wall, inset(0.15, 0.75), -depth, -depth + 0.025, panel);
+    b.on_wall(wall, inset(0.9, 1.55), -depth, -depth + 0.025, panel);
+    let knob_u = r.right - 0.13;
+    let knob = Rect {
+        left: knob_u - 0.04,
+        right: knob_u + 0.04,
+        bottom: 0.8,
+        top: 0.88,
+    };
+    b.on_wall(wall, knob, -depth, -depth + 0.07, LEMON);
+    // The little roof over the door.
+    let middle = (r.left + r.right) * 0.5;
+    let base = r.top + f + 0.1;
+    b.raised(
+        [
+            wall.at(middle - 0.75, base, 0.0),
+            wall.at(middle + 0.75, base, 0.0),
+            wall.at(middle + 0.75, base - 0.2, 0.55),
+            wall.at(middle - 0.75, base - 0.2, 0.55),
+        ],
+        [0.0, 0.07, 0.0],
+        look.roof,
+        shade(look.roof, 0.7),
+        look.trim,
+    );
+}
+
+fn sign_shape(sign: Sign, at: Vec3) -> Field {
+    match sign {
         Sign::Heart => heart(at, 0.9, 0.12),
         Sign::Bow => smooth_union(
             0.05,
@@ -145,33 +578,7 @@ fn house(wall: Color, roof: Color, trim: Color, sign: Sign) -> Vec<Part> {
             ellipsoid(add(at, [0.09, 0.3, 0.0]), [0.1, 0.12, 0.12]),
             ellipsoid(add(at, [0.27, 0.2, 0.0]), [0.1, 0.12, 0.12]),
         ]),
-    };
-    let field = union(vec![walls, roof_field.clone(), sign_field.clone()]);
-    let door_width = if matches!(sign, Sign::Wheel | Sign::Wings) {
-        1.1
-    } else {
-        0.5
-    };
-    let door = slab([0.0, 0.8, 2.2], [door_width, 0.8, 0.4]);
-    let windows = union(vec![
-        ellipsoid([1.35, 1.45, 2.2], [0.38, 0.38, 0.4]),
-        ellipsoid([-1.35, 1.45, 2.2], [0.38, 0.38, 0.4]),
-    ]);
-    let regions = [
-        (grown(sign_field, 0.02), trim),
-        (grown(roof_field, 0.02), roof),
-        (door, trim),
-        (windows, GLASS),
-        (below(0.25), STONE),
-    ];
-    solid(
-        &field,
-        [-2.8, -0.1, -2.8],
-        [2.8, 4.4, 2.95],
-        0.24,
-        &regions,
-        wall,
-    )
+    }
 }
 
 /// The room inside every house, open toward the camera: a floor about
