@@ -216,6 +216,12 @@ impl Driver {
         &self.world
     }
 
+    /// Creative mode: see `World::unlock_everything`. Saved at once.
+    pub fn unlock_everything(&mut self, storage: &mut impl Storage) {
+        self.world.unlock_everything();
+        self.save(storage);
+    }
+
     pub fn boot_outcome(&self) -> BootOutcome {
         self.boot_outcome
     }

@@ -140,6 +140,9 @@ pub const HOME_SLOTS: usize = 9;
 /// opened by this many more stars of finished quests: five medium ones.
 pub const SECTIONS_COUNT: usize = 5;
 pub const STARS_PER_SECTION: u32 = 10;
+/// Creative mode (for play testing, see `World::unlock_everything`): at
+/// least this many coins.
+pub const CREATIVE_COINS: u64 = 100_000;
 /// The mountain in area 2: a round hill, 10 m across from its middle and
 /// 5 m high. Getting within reach of its top finds the bunny.
 pub const MOUNTAIN_DISTANCE_MU: i32 = 36_000;

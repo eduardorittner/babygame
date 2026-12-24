@@ -291,6 +291,17 @@ Everything here is a core rule, saved and covered by the golden hashes
 the land: stars earned, the garden and the track; version 8 added the
 sky: her flight, and the planes' paint and upgrades.
 
+## Creative mode
+
+For play testing: open the game with `?criativo` at the end of the
+address (`index.html?criativo`), or run it with `cargo run -p babygame --
+--criativo` on desktop. Every area is open, every item is hers (the bunny
+too) and she has at least 100 000 bunnies, from `World::unlock_everything`.
+It plays on its own save (`babygame.save.criativo` in the browser,
+`babygame.criativo.save` on desktop), so the real game is never touched:
+drop `?criativo` to go back to it. A small "modo criativo" tag shows in
+the corner.
+
 ## Controls
 
 - **Phone:** the lower half of the screen is for walking: put a thumb

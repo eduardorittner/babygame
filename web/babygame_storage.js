@@ -6,7 +6,10 @@
 "use strict";
 
 (function () {
-  const KEY = "babygame.save";
+  // Creative mode (`?criativo` in the address) plays on its own save, so
+  // play testing never touches the real game.
+  const CREATIVE = new URLSearchParams(window.location.search).has("criativo");
+  const KEY = CREATIVE ? "babygame.save.criativo" : "babygame.save";
   const ERROR_UNAVAILABLE = -1;
   const ERROR_MALFORMED = -2;
 
@@ -47,10 +50,11 @@
 
   miniquad_add_plugin({
     name: "babygame_storage",
-    version: 1,
+    version: 2,
     register_plugin: function (importObject) {
       importObject.env.babygame_storage_read = read;
       importObject.env.babygame_storage_write = write;
+      importObject.env.babygame_storage_creative = () => (CREATIVE ? 1 : 0);
     },
   });
 })();

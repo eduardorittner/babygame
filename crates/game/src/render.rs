@@ -162,6 +162,8 @@ pub struct Animation {
     sections: Option<u8>,
     /// A message and until when (`get_time`) it shows.
     banner: Option<(String, f64)>,
+    /// Creative mode: a small tag in the corner says so.
+    pub creative: bool,
 }
 
 fn shade(base: [f32; 3], normal: Vec3, light_direction: Vec3, ambient: f32) -> Color {
@@ -1044,6 +1046,14 @@ fn draw_hud(driver: &Driver, input: &DeviceInput, animation: &Animation) {
 /// can't go on at a closed border.
 fn draw_messages(world: &World, animation: &Animation, font_size: f32) {
     let mut lines: Vec<String> = Vec::new();
+    if animation.creative {
+        let size = font_size * 0.6;
+        let tag = "modo criativo";
+        let width = measure_text(tag, None, size as u16, 1.0).width;
+        let backing = Color::new(1.0, 1.0, 1.0, 0.85);
+        draw_rectangle(8.0, 8.0, width + 16.0, size * 1.3, backing);
+        draw_text(tag, 16.0, 8.0 + size, size, TEXT);
+    }
     if let Some((text, until)) = &animation.banner {
         if get_time() < *until {
             lines.push(text.clone());

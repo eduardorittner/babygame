@@ -42,6 +42,10 @@ async fn main() {
     let scene = render::Scene::new();
     let mut animation = render::Animation::default();
     let mut driver = Driver::boot(&mut storage, &mut entropy);
+    if storage.is_creative() {
+        driver.unlock_everything(&mut storage);
+        animation.creative = true;
+    }
     let mut quest_menu = quests::QuestMenu::new(&driver);
     let mut inventory_menu = inventory::InventoryMenu::new();
     inventory_menu.send_thumbnails(&render::thumbnails(&scene));

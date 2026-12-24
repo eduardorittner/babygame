@@ -140,6 +140,26 @@ impl World {
         world
     }
 
+    /// Creative mode, for play testing: every area open, every item hers
+    /// (the bunny too, and pets arrive fairly happy), and plenty of coins.
+    /// The shell calls it on a separate save, so a real game never sees it.
+    pub fn unlock_everything(&mut self) {
+        let all_open = (SECTIONS_COUNT as u32 - 1) * STARS_PER_SECTION;
+        self.quests.stars_earned = self.quests.stars_earned.max(all_open);
+        self.quests.coins = self.quests.coins.max(CREATIVE_COINS);
+        for item in gear::ITEMS {
+            if self.gear.owns(item.id) {
+                continue;
+            }
+            self.gear.give(item.id);
+            if let Some(index) = item.id.pet_index() {
+                self.gear.pet_happiness[index] = PET_HAPPINESS_START;
+            }
+        }
+        assert_eq!(usize::from(self.sections_unlocked()), SECTIONS_COUNT);
+        self.assert_invariants();
+    }
+
     /// How many of the land's areas are open (1 ..= `SECTIONS_COUNT`).
     pub fn sections_unlocked(&self) -> u8 {
         land::sections_unlocked(self.quests.stars_earned)
@@ -1826,6 +1846,26 @@ mod tests {
             .quests
             .apply(QuestCommand::Complete { id })
             .expect("completed");
+    }
+
+    #[test]
+    fn creative_mode_unlocks_everything_and_keeps_what_was_there() {
+        let mut world = World::new(45);
+        world.gear.give(id("gatinho"));
+        world.gear.pet_happiness[0] = 7;
+        world.unlock_everything();
+        assert_eq!(usize::from(world.sections_unlocked()), SECTIONS_COUNT);
+        assert_eq!(world.gear.owned, crate::gear::OWNED_ALL);
+        assert_eq!(world.quests.coins, CREATIVE_COINS);
+        assert_eq!(world.gear.pet_happiness[0], 7);
+        assert_eq!(world.gear.pet_happiness[1], PET_HAPPINESS_START);
+        // Again: nothing changes.
+        let before = world;
+        world.unlock_everything();
+        assert_eq!(world, before);
+        // It saves and loads like any world.
+        let loaded = crate::save::decode(&crate::save::encode(&world)).expect("loads");
+        assert_eq!(loaded.state_hash(), world.state_hash());
     }
 
     #[test]

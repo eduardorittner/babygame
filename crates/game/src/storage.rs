@@ -1,15 +1,28 @@
 //! The save slot. In the browser: `localStorage`, through a 30-line JS
 //! plugin (`web/babygame_storage.js`). On desktop: a file next to the
 //! binary's working directory, so `cargo run` keeps progress too.
+//!
+//! Creative mode, for play testing (`?criativo` in the address, or
+//! `--criativo` on desktop), has its own slot: the real save is never
+//! touched.
 
 use babygame_core::constants::SAVE_BYTES_MAX;
 use babygame_core::{Storage, StorageError};
 
-pub struct DeviceStorage;
+pub struct DeviceStorage {
+    creative: bool,
+}
 
 impl DeviceStorage {
     pub fn new() -> DeviceStorage {
-        DeviceStorage
+        DeviceStorage {
+            creative: imp::creative(),
+        }
+    }
+
+    /// Whether this is creative mode's slot.
+    pub fn is_creative(&self) -> bool {
+        self.creative
     }
 }
 
@@ -26,12 +39,19 @@ mod imp {
         fn babygame_storage_read(pointer: *mut u8, capacity: u32) -> i32;
         /// Returns 0 on success, -1 if the browser refused the write.
         fn babygame_storage_write(pointer: *const u8, length: u32) -> i32;
+        /// 1 in creative mode (`?criativo` in the address).
+        fn babygame_storage_creative() -> u32;
     }
 
     /// gl.js compares this with the plugin's declared version at startup.
     #[no_mangle]
     pub extern "C" fn babygame_storage_crate_version() -> u32 {
-        1
+        2
+    }
+
+    pub fn creative() -> bool {
+        // SAFETY: no memory shared.
+        unsafe { babygame_storage_creative() == 1 }
     }
 
     impl Storage for DeviceStorage {
@@ -67,12 +87,22 @@ mod imp {
     use super::*;
     use std::io::ErrorKind;
 
-    const PATH: &str = "babygame.save";
-    const PATH_TEMPORARY: &str = "babygame.save.tmp";
+    pub fn creative() -> bool {
+        std::env::args().any(|argument| argument == "--criativo")
+    }
+
+    fn paths(creative: bool) -> (&'static str, &'static str) {
+        if creative {
+            ("babygame.criativo.save", "babygame.criativo.save.tmp")
+        } else {
+            ("babygame.save", "babygame.save.tmp")
+        }
+    }
 
     impl Storage for DeviceStorage {
         fn read(&mut self, buffer: &mut [u8; SAVE_BYTES_MAX]) -> Result<usize, StorageError> {
-            match std::fs::read(PATH) {
+            let (path, _) = paths(self.creative);
+            match std::fs::read(path) {
                 Err(error) if error.kind() == ErrorKind::NotFound => Ok(0),
                 Err(_) => Err(StorageError::Unavailable),
                 Ok(bytes) if bytes.len() > SAVE_BYTES_MAX => Err(StorageError::Malformed),
@@ -86,8 +116,9 @@ mod imp {
         /// Write to a temporary file, then rename: a crash mid-write leaves
         /// the previous save intact instead of a torn one.
         fn write(&mut self, bytes: &[u8]) -> Result<(), StorageError> {
-            std::fs::write(PATH_TEMPORARY, bytes).map_err(|_| StorageError::Unavailable)?;
-            std::fs::rename(PATH_TEMPORARY, PATH).map_err(|_| StorageError::Unavailable)
+            let (path, temporary) = paths(self.creative);
+            std::fs::write(temporary, bytes).map_err(|_| StorageError::Unavailable)?;
+            std::fs::rename(temporary, path).map_err(|_| StorageError::Unavailable)
         }
     }
 }
