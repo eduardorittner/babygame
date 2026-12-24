@@ -5,11 +5,12 @@ use babygame_core::constants::*;
 use babygame_core::gear::{ItemId, BUNNY, ITEMS};
 use babygame_core::land;
 use babygame_core::village::HOUSE_IDS;
-use babygame_core::{BootOutcome, Driver, Flight, Frame, HouseId, ItemKind, World};
-use macroquad::models::Vertex;
+use babygame_core::{Driver, Frame, HouseId, ItemKind, World};
 use macroquad::prelude::*;
 
+use crate::geom::{self, direction, mesh, meters, planet_radius, vertex, Light};
 use crate::model::{Model, Part};
+use crate::palette::{self, INK, SHADOW};
 use crate::platform::DeviceInput;
 use crate::scenery::{self, Scenery};
 
@@ -17,25 +18,18 @@ use crate::scenery::{self, Scenery};
 /// shows. Its distance and angle come from `View`.
 const CAMERA_LOOK_AHEAD: f32 = 1.0;
 
-const SKY: Color = Color::new(0.80, 0.88, 0.98, 1.0);
-const GRASS_LIGHT: [f32; 3] = [0.70, 0.90, 0.56];
-const GRASS_DARK: [f32; 3] = [0.42, 0.72, 0.46];
-const SHADOW: Color = Color::new(0.0, 0.0, 0.0, 0.22);
-const TEXT: Color = Color::new(0.20, 0.16, 0.30, 1.0);
-
 /// The planet is lit from a fixed direction in world space, gently, so
 /// walking around it goes from day to a soft dusk and back.
 const SUN: Vec3 = Vec3::new(0.45, 0.8, 0.4);
-const PLANET_AMBIENT: f32 = 0.78;
-/// The character is lit from just behind the camera, so it always reads
-/// clearly whichever side of the planet it is on.
-const CHARACTER_AMBIENT: f32 = 0.6;
+const PLANET_AMBIENT: f32 = 0.8;
+/// How bright the models' shaded sides stay: high, for a soft look.
+const CHARACTER_AMBIENT: f32 = 0.66;
 
-/// macroquad clamps a draw call at 5000 indices; each chunk stays under.
+/// The planet is drawn in chunks of rings, each one draw call.
 const PLANET_RINGS: usize = 56;
 const PLANET_SEGMENTS: usize = 112;
 const PLANET_RINGS_PER_CHUNK: usize = 6;
-const _: () = assert!(PLANET_RINGS_PER_CHUNK * PLANET_SEGMENTS * 6 < 5000);
+const _: () = assert!(PLANET_RINGS_PER_CHUNK * PLANET_SEGMENTS * 6 < geom::MESH_INDICES_MAX);
 
 /// The cartoon outline: each body surface drawn again, pushed out along its
 /// normals, in ink, showing only its inside (back faces). The inside peeks
@@ -43,7 +37,6 @@ const _: () = assert!(PLANET_RINGS_PER_CHUNK * PLANET_SEGMENTS * 6 < 5000);
 /// draws a line along every silhouette, including an ear in front of the
 /// head. In meters; she is about 1 m tall.
 const OUTLINE_WIDTH: f32 = 0.022;
-const OUTLINE_INK: Color = Color::new(0.0, 0.0, 0.0, 1.0);
 
 /// Steps per meter walked: her legs are short, so she takes quick steps.
 const STEPS_PHASE_PER_METER: f32 = 7.0;
@@ -69,31 +62,78 @@ void main() {
     gl_FragColor = color;
 }"#;
 
+/// The ground's texture, drawn per pixel from the world position, so it is
+/// crisp at any distance and has no seams, even at the poles: fine grain,
+/// soft mottling a couple of meters across, and scattered sprinkles (in
+/// about half of the 0.9 m cells the ground crosses) that fade out far away, where they
+/// would only flicker. The vertex color still carries the light and the
+/// haze over closed land.
+const GROUND_VERTEX: &str = r#"#version 100
+attribute vec3 position;
+attribute vec2 texcoord;
+attribute vec4 color0;
+varying lowp vec4 color;
+varying highp vec3 world;
+uniform mat4 Model;
+uniform mat4 Projection;
+void main() {
+    vec4 placed = Model * vec4(position, 1);
+    world = placed.xyz;
+    gl_Position = Projection * placed;
+    color = color0 / 255.0;
+}"#;
+const GROUND_FRAGMENT: &str = r#"#version 100
+precision highp float;
+varying lowp vec4 color;
+varying highp vec3 world;
+
+float hash(vec3 p) {
+    p = fract(p * 0.3183099 + 0.1);
+    p *= 17.0;
+    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+
+float noise(vec3 x) {
+    vec3 i = floor(x);
+    vec3 f = fract(x);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(
+        mix(mix(hash(i), hash(i + vec3(1, 0, 0)), f.x),
+            mix(hash(i + vec3(0, 1, 0)), hash(i + vec3(1, 1, 0)), f.x), f.y),
+        mix(mix(hash(i + vec3(0, 0, 1)), hash(i + vec3(1, 0, 1)), f.x),
+            mix(hash(i + vec3(0, 1, 1)), hash(i + vec3(1, 1, 1)), f.x), f.y),
+        f.z);
+}
+
+void main() {
+    float mottle = noise(world * 0.55) * 0.6 + noise(world * 1.6) * 0.4;
+    float grain = noise(world * 11.0);
+    vec3 ground = color.rgb * (0.9 + 0.16 * mottle + 0.06 * grain);
+
+    float distance = 1.0 / gl_FragCoord.w;
+    float near = 1.0 - smoothstep(14.0, 26.0, distance);
+    vec3 cell = floor(world / 0.9);
+    vec3 spot = (cell + 0.25 + 0.5 * vec3(hash(cell), hash(cell + 7.1), hash(cell + 3.7))) * 0.9;
+    // Onto the ground, so every cell the surface crosses can show its dot.
+    spot = normalize(spot) * length(world);
+    float radius = 0.05 + 0.05 * hash(cell + 1.3);
+    float sprinkle = 1.0 - smoothstep(radius - 0.012, radius + 0.012, length(world - spot));
+    sprinkle *= step(hash(cell + 9.2), 0.5) * near;
+    vec3 tint = hash(cell + 5.5) < 0.6 ? vec3(1.0, 0.97, 0.98) : vec3(1.0, 0.62, 0.78);
+    gl_FragColor = vec4(mix(ground, tint * (0.55 + 0.5 * color.g), sprinkle * 0.85), 1.0);
+}"#;
+
 /// Steps per meter ridden, for the bicycle's pedals.
 const PEDAL_PHASE_PER_METER: f32 = 4.0;
 
-/// The vehicle paints, in the order of `babygame_core::gear::PAINTS`, as
-/// sRGB. The first, "original", keeps the model's own colors.
-const PAINT_COLORS: [Option<[f32; 3]>; PAINTS_COUNT] = [
-    None,
-    Some([0.98, 0.22, 0.56]),
-    Some([0.76, 0.62, 0.98]),
-    Some([0.56, 0.92, 0.78]),
-    Some([0.13, 0.12, 0.15]),
-    Some([0.62, 0.80, 1.0]),
-];
 /// How close (per channel) a vertex color must be to a vehicle's main
 /// color to take the paint.
 const PAINT_TOLERANCE: f32 = 0.04;
-
-/// How long a message (a new area, the bunny, a lap) stays on screen.
-const BANNER_SECONDS: f64 = 4.0;
 
 /// Inside a house: the room is drawn on its own, away from the planet,
 /// seen from a fixed camera in front of its open side.
 const ROOM_CAMERA: Vec3 = Vec3::new(0.0, 3.6, 7.2);
 const ROOM_TARGET: Vec3 = Vec3::new(0.0, 0.5, 0.0);
-const ROOM_BACKDROP: Color = Color::new(0.98, 0.86, 0.90, 1.0);
 /// The house panel covers part of the screen (web/inventory.css): the
 /// bottom 58% on a narrow screen, a 440-point column on the right on a
 /// wide one. The room is drawn in what is left.
@@ -140,6 +180,26 @@ pub struct Scene {
     /// one a paint replaces.
     vehicle_colors: [[f32; 3]; VEHICLES_COUNT],
     outline: Material,
+    ground: Material,
+}
+
+fn ground_material() -> Material {
+    load_material(
+        ShaderSource::Glsl {
+            vertex: GROUND_VERTEX,
+            fragment: GROUND_FRAGMENT,
+        },
+        MaterialParams {
+            pipeline_params: PipelineParams {
+                depth_test: Comparison::LessOrEqual,
+                depth_write: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    )
+    // The shaders are compiled in, so a failure is a build bug.
+    .expect("the ground shaders compile")
 }
 
 fn outline_material() -> Material {
@@ -166,26 +226,18 @@ fn outline_material() -> Material {
 /// Animation state that only exists on screen.
 #[derive(Default)]
 pub struct Animation {
+    /// 0 standing to 1 walking, eased, so her limbs settle when she stops.
     swing: f32,
-    /// Open areas as of the last frame, to notice one opening.
-    sections: Option<u8>,
-    /// A message and until when (`get_time`) it shows.
-    banner: Option<(String, f64)>,
-    /// Creative mode: a small tag in the corner says so.
-    pub creative: bool,
 }
 
-fn shade(base: [f32; 3], normal: Vec3, light_direction: Vec3, ambient: f32) -> Color {
-    let light = ambient + (1.0 - ambient) * normal.dot(light_direction).max(0.0);
-    Color::new(base[0] * light, base[1] * light, base[2] * light, 1.0)
+fn sun() -> Light {
+    Light::new(SUN, PLANET_AMBIENT)
 }
 
-fn units(mu: i32) -> f32 {
-    mu as f32 / 1000.0
-}
-
-fn direction(v: babygame_core::Vec3) -> Vec3 {
-    vec3(v.x as f32, v.y as f32, v.z as f32) / ONE as f32
+/// Models are lit from near the camera, so they read clearly whichever
+/// side of the planet they are on.
+fn model_light(direction: Vec3) -> Light {
+    Light::new(direction, CHARACTER_AMBIENT)
 }
 
 impl Scene {
@@ -212,13 +264,14 @@ impl Scene {
         }
         Scene {
             planet,
-            scenery: Scenery::new(SUN.normalize(), PLANET_AMBIENT),
+            scenery: Scenery::new(sun()),
             character: Model::character(),
             items,
             village: Model::village(),
             wheel_radii,
             vehicle_colors,
             outline: outline_material(),
+            ground: ground_material(),
         }
     }
 }
@@ -265,7 +318,7 @@ impl Recolor {
 
 fn vehicle_recolor(scene: &Scene, world: &World, id: ItemId) -> Option<Recolor> {
     let index = id.vehicle_index()?;
-    let to = PAINT_COLORS[usize::from(world.gear.custom(id).paint)]?;
+    let to = palette::PAINTS[usize::from(world.gear.custom(id).paint)]?;
     Some(Recolor {
         from: scene.vehicle_colors[index],
         to,
@@ -288,7 +341,7 @@ fn wheel_radius(part: &Part) -> Option<f32> {
 /// Rings `first..first + count` of a UV sphere, colored with soft patches
 /// so movement is visible, and lit once here (the planet never moves).
 fn planet_chunk(first: usize, count: usize, unlocked: u8) -> Mesh {
-    let radius = units(PLANET_RADIUS_MU);
+    let radius = planet_radius();
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
     for ring in first..=first + count {
@@ -310,13 +363,9 @@ fn planet_chunk(first: usize, count: usize, unlocked: u8) -> Mesh {
             } else {
                 (1.0 + waves).max(0.0) * 0.35
             };
-            let base = [0, 1, 2].map(|i| GRASS_DARK[i] + (GRASS_LIGHT[i] - GRASS_DARK[i]) * patch);
+            let base = geom::mix(palette::GROUND_DARK, palette::GROUND_LIGHT, patch);
             let base = scenery::fade_if_closed(base, normal, unlocked);
-            vertices.push(Vertex::new2(
-                normal * radius,
-                Vec2::ZERO,
-                shade(base, normal, SUN.normalize(), PLANET_AMBIENT),
-            ));
+            vertices.push(vertex(normal * radius, sun().shade(base, normal)));
         }
     }
     let stride = (PLANET_SEGMENTS + 1) as u16;
@@ -327,11 +376,7 @@ fn planet_chunk(first: usize, count: usize, unlocked: u8) -> Mesh {
             indices.extend_from_slice(&[a, b, a + 1, a + 1, b, b + 1]);
         }
     }
-    Mesh {
-        vertices,
-        indices,
-        texture: None,
-    }
+    mesh(vertices, indices)
 }
 
 /// The player's frame in world space: where the feet are and which ways are
@@ -350,9 +395,9 @@ fn player_frame(world: &World, alpha: f32, summit: Vec3) -> Frame3 {
         .normalize();
     let forward_raw = direction(player.forward_prev).lerp(direction(player.forward), alpha);
     let forward = (forward_raw - up * forward_raw.dot(up)).normalize();
-    let altitude = units(player.altitude_prev_mu)
-        + (units(player.altitude_mu) - units(player.altitude_prev_mu)) * alpha;
-    let feet = up * (units(PLANET_RADIUS_MU) + scenery::ground(up, summit) + altitude);
+    let altitude = meters(player.altitude_prev_mu)
+        + (meters(player.altitude_mu) - meters(player.altitude_prev_mu)) * alpha;
+    let feet = up * (planet_radius() + scenery::ground(up, summit) + altitude);
     Frame3 {
         feet,
         up,
@@ -369,11 +414,9 @@ pub fn draw(
     input: &DeviceInput,
 ) {
     let world = driver.world();
-    note_news(animation, world, frame);
     if let Some(house) = world.inside {
         draw_room(scene, world, house);
         set_default_camera();
-        draw_hud(driver, input, animation);
         return;
     }
     // Interpolate between the last two ticks so motion is smooth at any
@@ -386,28 +429,30 @@ pub fn draw(
     let height = framing.pitch.sin() * framing.distance;
     let back = framing.pitch.cos() * framing.distance;
 
-    clear_background(SKY);
+    clear_background(palette::SKY_HORIZON);
+    geom::draw_screen_gradient(palette::SKY_TOP, palette::SKY_HORIZON);
     set_camera(&Camera3D {
         position: view.feet + view.up * height - view.forward * back,
         target: view.feet + view.up * 0.5 + view.forward * CAMERA_LOOK_AHEAD,
         up: view.up,
         ..Default::default()
     });
+    gl_use_material(&scene.ground);
     for chunk in &scene.planet[usize::from(world.sections_unlocked()) - 1] {
         draw_mesh(chunk);
     }
+    draw_mesh(&scene.scenery.mountain);
+    gl_use_default_material();
     scene.scenery.draw(world);
     let moving = world.player.position != world.player.position_prev;
     let target = if moving { 1.0 } else { 0.0 };
     animation.swing += (target - animation.swing) * (get_frame_time() * 10.0).min(1.0);
-    let light = (view.up * 1.0 - view.forward * 0.8 + view.right * 0.5).normalize();
+    let light = model_light(view.up * 1.0 - view.forward * 0.8 + view.right * 0.5);
     for house in HOUSE_IDS {
         let center = direction(house.center());
         let door = direction(house.door());
-        let frame = model_frame(center * units(PLANET_RADIUS_MU), center, door - center);
-        for (_, part) in scene.village.children_of(house.key()) {
-            draw_part(part, &(frame * part.local), light, &scene.outline, None);
-        }
+        let frame = model_frame(center * planet_radius(), center, door - center);
+        draw_children(scene, &scene.village, house.key(), &frame, light);
     }
     if let Some(pet) = world.gear.pet {
         let up = direction(pet.position);
@@ -432,22 +477,18 @@ pub fn draw(
     }
     scenery::draw_arrow_home(
         world,
-        view.feet - view.up * units(player_altitude(world)),
+        view.feet - view.up * meters(world.player.altitude_mu),
         view.up,
     );
     draw_character(scene, world, &view, light, animation.swing);
 
     set_default_camera();
-    draw_hud(driver, input, animation);
-}
-
-fn player_altitude(world: &World) -> i32 {
-    world.player.altitude_mu
+    draw_joystick(input);
 }
 
 /// The bunny waiting on the mountain top, hopping in place, facing the
 /// plaza.
-fn draw_bunny_on_top(scene: &Scene, light: Vec3) {
+fn draw_bunny_on_top(scene: &Scene, light: Light) {
     let summit = land::mountain_summit();
     let up = direction(summit);
     let north = direction(land::local_axes(summit).0);
@@ -455,42 +496,14 @@ fn draw_bunny_on_top(scene: &Scene, light: Vec3) {
     let feet = scenery::on_ground(up, scene.scenery.summit, hop);
     let frame = model_frame(feet, up, north);
     draw_disc(&frame, vec3(0.0, 0.03 - hop, 0.0), 0.25);
-    for (_, part) in scene.village.children_of(item_key(BUNNY)) {
-        draw_part(part, &(frame * part.local), light, &scene.outline, None);
-    }
+    draw_children(scene, &scene.village, item_key(BUNNY), &frame, light);
 }
 
-/// Notices what the player should hear about: an area opening, the bunny
-/// found, a lap finished.
-fn note_news(animation: &mut Animation, world: &World, frame: &Frame) {
-    let mut say = |text: String| {
-        animation.banner = Some((text, get_time() + BANNER_SECONDS));
-    };
-    let unlocked = world.sections_unlocked();
-    if animation.sections.is_some_and(|seen| unlocked > seen) {
-        say(format!("Área {unlocked} liberada, baby! Vai explorar!"));
+/// Draws the parts under the root node `key` of `model`, placed at `frame`.
+fn draw_children(scene: &Scene, model: &Model, key: &str, frame: &Mat4, light: Light) {
+    for (_, part) in model.children_of(key) {
+        draw_part(part, &(*frame * part.local), light, &scene.outline, None);
     }
-    animation.sections = Some(unlocked);
-    if frame.took_off {
-        say("Decolou! Voa, baby!".to_owned());
-    }
-    if frame.found_bunny {
-        say("Você achou um coelhinho! Agora ele é seu.".to_owned());
-    }
-    if let Some(ticks) = frame.lap_ticks {
-        let record = if ticks == world.track.best_lap_ticks {
-            " Recorde!"
-        } else {
-            ""
-        };
-        say(format!("Volta em {}!{record}", seconds(ticks)));
-    }
-}
-
-/// Ticks as seconds with one decimal, Brazilian style: "8,4 s".
-fn seconds(ticks: u32) -> String {
-    let tenths = u64::from(ticks) * 10 / u64::from(TICKS_PER_SECOND);
-    format!("{},{} s", tenths / 10, tenths % 10)
 }
 
 /// A model's frame on the planet. Local coordinates follow glTF: x to the
@@ -519,10 +532,10 @@ fn vehicle_shadow_radius(id: ItemId) -> f32 {
     }
 }
 
-fn draw_character(scene: &Scene, world: &World, view: &Frame3, light: Vec3, swing: f32) {
+fn draw_character(scene: &Scene, world: &World, view: &Frame3, light: Light, swing: f32) {
     let player = &world.player;
     let frame = model_frame(view.feet, view.up, direction(player.facing));
-    let altitude = units(player.altitude_mu);
+    let altitude = meters(player.altitude_mu);
     let lift = (1.0 - altitude / 2.0).clamp(0.4, 1.0);
     let time = get_time() as f32;
     let riding = world.gear.vehicle.filter(|_| player.riding);
@@ -589,7 +602,7 @@ fn worn_parts<'a>(
         .collect()
 }
 
-fn draw_worn(scene: &Scene, key: &str, character_globals: &[Mat4], light: Vec3) {
+fn draw_worn(scene: &Scene, key: &str, character_globals: &[Mat4], light: Light) {
     for (part, global) in worn_parts(scene, key, character_globals) {
         draw_part(part, &global, light, &scene.outline, None);
     }
@@ -597,7 +610,7 @@ fn draw_worn(scene: &Scene, key: &str, character_globals: &[Mat4], light: Vec3) 
 
 /// Draws a vehicle at `frame`, in its paint, its wheels turned by the
 /// distance ridden.
-fn draw_vehicle(scene: &Scene, world: &World, id: ItemId, frame: &Mat4, light: Vec3) {
+fn draw_vehicle(scene: &Scene, world: &World, id: ItemId, frame: &Mat4, light: Light) {
     let ridden = (world.distance_ridden_mu % 1_000_000_000) as f32 / 1000.0;
     let recolor = vehicle_recolor(scene, world, id);
     for (index, part) in scene.items.children_of(item_key(id)) {
@@ -625,7 +638,7 @@ fn draw_vehicle(scene: &Scene, world: &World, id: ItemId, frame: &Mat4, light: V
 }
 
 /// Draws the pet that is out, and what it wears, at `frame`.
-fn draw_pet(scene: &Scene, world: &World, frame: &Mat4, light: Vec3) {
+fn draw_pet(scene: &Scene, world: &World, frame: &Mat4, light: Light) {
     let Some(pet) = world.gear.pet else {
         return;
     };
@@ -634,32 +647,24 @@ fn draw_pet(scene: &Scene, world: &World, frame: &Mat4, light: Vec3) {
     let frame = *frame * Mat4::from_translation(vec3(0.0, hop, 0.0));
     let keys = [Some(pet.item), world.gear.pet_accessory];
     for key in keys.into_iter().flatten().map(item_key) {
-        for (_, part) in scene.village.children_of(key) {
-            draw_part(part, &(frame * part.local), light, &scene.outline, None);
-        }
+        draw_children(scene, &scene.village, key, &frame, light);
     }
 }
 
 /// Inside a house: its room, her standing in it, her pet beside her, and
 /// at home, the furniture on its spots.
 fn draw_room(scene: &Scene, world: &World, house: HouseId) {
-    clear_background(ROOM_BACKDROP);
+    clear_background(palette::ROOM_BOTTOM);
+    geom::draw_screen_gradient(palette::ROOM_TOP, palette::ROOM_BOTTOM);
     set_camera(&RoomCamera::new());
-    let light = (ROOM_CAMERA - ROOM_TARGET).normalize() + Vec3::Y * 0.6;
-    let light = light.normalize();
-    for (_, part) in scene.village.children_of("sala") {
-        draw_part(part, &part.local, light, &scene.outline, None);
-    }
+    let light = model_light((ROOM_CAMERA - ROOM_TARGET).normalize() + Vec3::Y * 0.6);
+    draw_children(scene, &scene.village, "sala", &Mat4::IDENTITY, light);
     if house == HouseId::Home {
         let wardrobe = Mat4::from_translation(ROOM_WARDROBE)
             * Mat4::from_rotation_y(std::f32::consts::FRAC_PI_2);
-        for (_, part) in scene.village.children_of("guarda_roupa") {
-            draw_part(part, &(wardrobe * part.local), light, &scene.outline, None);
-        }
+        draw_children(scene, &scene.village, "guarda_roupa", &wardrobe, light);
         let table = Mat4::from_translation(ROOM_TABLE);
-        for (_, part) in scene.village.children_of("mesa_projetos") {
-            draw_part(part, &(table * part.local), light, &scene.outline, None);
-        }
+        draw_children(scene, &scene.village, "mesa_projetos", &table, light);
         for (slot, placed) in world.home.slots.iter().enumerate() {
             let Some(placed) = placed else {
                 continue;
@@ -673,9 +678,7 @@ fn draw_room(scene: &Scene, world: &World, house: HouseId) {
             );
             let frame = Mat4::from_translation(spot)
                 * Mat4::from_rotation_y(f32::from(placed.rotation) * std::f32::consts::FRAC_PI_2);
-            for (_, part) in scene.village.children_of(item_key(placed.item)) {
-                draw_part(part, &(frame * part.local), light, &scene.outline, None);
-            }
+            draw_children(scene, &scene.village, item_key(placed.item), &frame, light);
         }
     }
     if world.gear.pet.is_some() {
@@ -882,7 +885,7 @@ pub fn thumbnails(scene: &Scene) -> Vec<Thumbnail> {
         };
         set_camera(&camera);
         clear_background(Color::new(0.0, 0.0, 0.0, 0.0));
-        let light = (THUMBNAIL_VIEW.normalize() + Vec3::Y * 0.5).normalize();
+        let light = model_light(THUMBNAIL_VIEW.normalize() + Vec3::Y * 0.5);
         for (part, global, recolor) in &parts {
             draw_part(part, global, light, &scene.outline, *recolor);
         }
@@ -950,7 +953,7 @@ fn draw_model(
     model: &Model,
     outline: &Material,
     frame: &Mat4,
-    light: Vec3,
+    light: Light,
     pose: impl Fn(&str) -> Mat4,
 ) -> Vec<Mat4> {
     let mut globals: Vec<Mat4> = Vec::with_capacity(model.parts.len());
@@ -966,33 +969,25 @@ fn draw_model(
 fn draw_part(
     part: &Part,
     global: &Mat4,
-    light: Vec3,
+    light: Light,
     outline: &Material,
     recolor: Option<Recolor>,
 ) {
-    {
-        let global = *global;
-        for primitive in &part.primitives {
-            let vertices = primitive
-                .positions
-                .iter()
-                .zip(&primitive.normals)
-                .zip(&primitive.colors)
-                .map(|((&position, &normal), &base)| {
-                    let world_normal = global.transform_vector3(normal).normalize_or_zero();
-                    let base = Recolor::apply(recolor, base);
-                    let color = shade(base, world_normal, light, CHARACTER_AMBIENT);
-                    Vertex::new2(global.transform_point3(position), Vec2::ZERO, color)
-                })
-                .collect();
-            draw_mesh(&Mesh {
-                vertices,
-                indices: primitive.indices.clone(),
-                texture: None,
-            });
-            if primitive.outlined {
-                draw_outline(primitive, &global, outline);
-            }
+    for primitive in &part.primitives {
+        let vertices = primitive
+            .positions
+            .iter()
+            .zip(&primitive.normals)
+            .zip(&primitive.colors)
+            .map(|((&position, &normal), &base)| {
+                let normal = global.transform_vector3(normal).normalize_or_zero();
+                let color = light.shade(Recolor::apply(recolor, base), normal);
+                vertex(global.transform_point3(position), color)
+            })
+            .collect();
+        draw_mesh(&mesh(vertices, primitive.indices.clone()));
+        if primitive.outlined {
+            draw_outline(primitive, global, outline);
         }
     }
 }
@@ -1003,165 +998,47 @@ fn draw_outline(primitive: &crate::model::Primitive, global: &Mat4, outline: &Ma
         .iter()
         .zip(&primitive.normals)
         .map(|(&position, &normal)| {
-            let world_normal = global.transform_vector3(normal).normalize_or_zero();
-            let world = global.transform_point3(position) + world_normal * OUTLINE_WIDTH;
-            Vertex::new2(world, Vec2::ZERO, OUTLINE_INK)
+            let normal = global.transform_vector3(normal).normalize_or_zero();
+            vertex(
+                global.transform_point3(position) + normal * OUTLINE_WIDTH,
+                INK,
+            )
         })
         .collect();
     gl_use_material(outline);
-    draw_mesh(&Mesh {
-        vertices,
-        indices: primitive.indices.clone(),
-        texture: None,
-    });
+    draw_mesh(&mesh(vertices, primitive.indices.clone()));
     gl_use_default_material();
 }
 
+/// A soft round shadow on the ground.
 fn draw_disc(model: &Mat4, center: Vec3, radius: f32) {
     const SEGMENTS: u16 = 20;
-    let mut vertices = vec![Vertex::new2(
-        model.transform_point3(center),
-        Vec2::ZERO,
-        SHADOW,
-    )];
+    let mut vertices = vec![vertex(model.transform_point3(center), SHADOW)];
     let mut indices = Vec::new();
     for segment in 0..=SEGMENTS {
         let angle = std::f32::consts::TAU * f32::from(segment) / f32::from(SEGMENTS);
         let local = center + vec3(angle.cos(), 0.0, angle.sin()) * radius;
-        vertices.push(Vertex::new2(
-            model.transform_point3(local),
-            Vec2::ZERO,
-            SHADOW,
-        ));
+        vertices.push(vertex(model.transform_point3(local), SHADOW));
         if segment > 0 {
             indices.extend_from_slice(&[0, segment, segment + 1]);
         }
     }
-    draw_mesh(&Mesh {
-        vertices,
-        indices,
-        texture: None,
-    });
+    draw_mesh(&mesh(vertices, indices));
 }
 
-fn draw_hud(driver: &Driver, input: &DeviceInput, animation: &Animation) {
-    let world = driver.world();
-    // From the shorter side, so portrait phones get the same size as
-    // landscape, and the note leaves room for the quest menu's corner.
-    let font_size = (screen_width().min(screen_height()) * 0.055).clamp(18.0, 30.0);
-    let margin = font_size * 0.6;
-
-    let note = match driver.boot_outcome() {
-        BootOutcome::SaveRejected(_) => {
-            Some("o save tava estragado ou velhinho, então começamos um jogo novo")
-        }
-        BootOutcome::StorageFailed => Some("esse navegador não deixa salvar o progresso"),
-        BootOutcome::NewGame | BootOutcome::Loaded => None,
+/// The touch joystick, where the thumb landed.
+fn draw_joystick(input: &DeviceInput) {
+    let Some(stick) = input.joystick() else {
+        return;
     };
-    let note_ticks = u64::from(TICKS_PER_SECOND) * 5;
-    if let (Some(note), true) = (note, world.tick < note_ticks) {
-        // Wrapped to stay clear of the bunny tag and the quest button in
-        // the top-right corner (about 160 points wide).
-        let size = font_size * 0.6;
-        let width_max = (screen_width() - margin - 170.0).max(120.0);
-        let mut lines: Vec<String> = Vec::new();
-        for word in note.split(' ') {
-            let fits = lines.last().is_some_and(|line| {
-                measure_text(format!("{line} {word}").as_str(), None, size as u16, 1.0).width
-                    <= width_max
-            });
-            match lines.last_mut() {
-                Some(line) if fits => {
-                    line.push(' ');
-                    line.push_str(word);
-                }
-                _ => lines.push(word.to_owned()),
-            }
-        }
-        for (index, line) in lines.iter().enumerate() {
-            let y = margin + size + index as f32 * size * 1.3;
-            draw_text(line, margin, y, size, TEXT);
-        }
-    }
-
-    draw_messages(world, animation, font_size);
-
-    if let Some(stick) = input.joystick() {
-        let radius = DeviceInput::joystick_radius();
-        let knob = stick.origin + (stick.current - stick.origin).clamp_length_max(radius);
-        draw_circle_lines(stick.origin.x, stick.origin.y, radius, 3.0, TEXT);
-        draw_circle(
-            knob.x,
-            knob.y,
-            radius * 0.35,
-            Color::new(0.96, 0.45, 0.64, 0.5),
-        );
-    }
-}
-
-/// Centered lines near the top: a banner, the lap clock, and why she
-/// can't go on at a closed border.
-fn draw_messages(world: &World, animation: &Animation, font_size: f32) {
-    let mut lines: Vec<String> = Vec::new();
-    if animation.creative {
-        let size = font_size * 0.6;
-        let tag = "modo criativo";
-        let width = measure_text(tag, None, size as u16, 1.0).width;
-        let backing = Color::new(1.0, 1.0, 1.0, 0.85);
-        draw_rectangle(8.0, 8.0, width + 16.0, size * 1.3, backing);
-        draw_text(tag, 16.0, 8.0 + size, size, TEXT);
-    }
-    if let Some((text, until)) = &animation.banner {
-        if get_time() < *until {
-            lines.push(text.clone());
-        }
-    }
-    let track = &world.track;
-    if let Some(lap) = track.lap.filter(|lap| lap.direction != 0) {
-        let now = (world.tick - lap.start_tick) as u32;
-        let mut clock = format!("volta: {}", seconds(now));
-        if track.best_lap_ticks > 0 {
-            clock.push_str(&format!("   recorde: {}", seconds(track.best_lap_ticks)));
-        }
-        lines.push(clock);
-    }
-    let player = &world.player;
-    let in_a_plane = player.riding
-        && world
-            .gear
-            .vehicle
-            .and_then(|vehicle| vehicle.item.item())
-            .and_then(|item| item.vehicle)
-            .is_some_and(|stats| stats.flies);
-    if in_a_plane && player.flight == Flight::Landed && land::on_runway(player.position) {
-        lines.push("Acelera tudo na pista pra decolar!".to_owned());
-    }
-    let unlocked = world.sections_unlocked();
-    if world.inside.is_none() && land::at_border(world.player.position, unlocked) {
-        if let Some(missing) = land::stars_to_next_section(world.quests.stars_earned) {
-            let plural = if missing == 1 { "" } else { "s" };
-            lines.push(format!(
-                "Daqui pra frente ainda tá fechadinho! Falta{} {missing} estrelinha{plural} de missões.",
-                if missing == 1 { "" } else { "m" }
-            ));
-        }
-    }
-    let size = font_size * 0.75;
-    let mut y = screen_height() * 0.16;
-    for line in lines {
-        let width = measure_text(&line, None, size as u16, 1.0).width;
-        let scale = ((screen_width() - 24.0) / width).min(1.0);
-        let size = size * scale;
-        let width = width * scale;
-        let x = (screen_width() - width) / 2.0;
-        draw_rectangle(
-            x - 10.0,
-            y - size,
-            width + 20.0,
-            size * 1.4,
-            Color::new(1.0, 1.0, 1.0, 0.8),
-        );
-        draw_text(&line, x, y, size, TEXT);
-        y += size * 1.7;
-    }
+    let radius = DeviceInput::joystick_radius();
+    let knob = stick.origin + (stick.current - stick.origin).clamp_length_max(radius);
+    draw_circle_lines(
+        stick.origin.x,
+        stick.origin.y,
+        radius,
+        4.0,
+        palette::JOYSTICK_RING,
+    );
+    draw_circle(knob.x, knob.y, radius * 0.38, palette::JOYSTICK_KNOB);
 }

@@ -2,8 +2,11 @@
 //! the touch screen, `localStorage`, and the renderer. It holds no game
 //! rules; those are in `babygame-core`, which is tested natively and in wasm.
 
+mod geom;
+mod hud;
 mod inventory;
 mod model;
+mod palette;
 mod platform;
 mod quests;
 mod render;
@@ -42,10 +45,11 @@ async fn main() {
     let scene = render::Scene::new();
     let mut animation = render::Animation::default();
     let mut driver = Driver::boot(&mut storage, &mut entropy);
-    if storage.is_creative() {
+    let creative = storage.is_creative();
+    if creative {
         driver.unlock_everything(&mut storage);
-        animation.creative = true;
     }
+    let mut hud = hud::Hud::new(creative);
     let mut quest_menu = quests::QuestMenu::new(&driver);
     let mut inventory_menu = inventory::InventoryMenu::new();
     inventory_menu.send_thumbnails(&render::thumbnails(&scene));
@@ -71,6 +75,7 @@ async fn main() {
             quest_menu.refresh(&driver);
         }
         render::draw(&scene, &mut animation, &driver, &frame, &input);
+        hud.update(&driver, &frame);
         next_frame().await;
     }
 }

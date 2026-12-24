@@ -1,67 +1,50 @@
-/* The inventory menu (web/babygame_inventory.js) and the mount button.
-   Built on the quest menu's board (quests.css): the same wooden panel,
-   paper notes and candy buttons, with item cards in a grid of two. */
-
-/* Any open menu hides the HUD and the mount button. */
-.q-open-quests .q-hud, .q-open-inventory .q-hud,
-.q-open-quests .i-mount, .q-open-inventory .i-mount {
-  display: none;
-}
-
-.i-open {
-  transform: rotate(-5deg);
-}
-
-.i-open:active {
-  transform: rotate(-5deg) translateY(3px);
-}
+/* The inventory menu, the house panels and the buttons over the game
+   (web/babygame_inventory.js), on the shared look in ui.css: item cards
+   in a grid of two, round tabs, and a bottom sheet inside a house. */
 
 /* ---------------------------------------------------------------- tabs */
 
 .i-tabs {
-  position: relative;
   display: flex;
-  gap: 5px;
+  gap: 4px;
   margin: 6px 0 0;
+  padding: 4px;
+  border-radius: var(--r-round);
+  background: var(--white);
 }
 
-.i-panel .i-tab {
+.i-tabs .i-tab {
   flex: 1 1 0;
   min-width: 0;
-  min-height: 46px;
+  min-height: 44px;
   padding: 0 2px;
-  border: 3px solid var(--q-wood-dark);
-  border-radius: 14px 12px 6px 6px;
-  background: linear-gradient(180deg, #fff, #ffe6ef);
-  box-shadow: inset 0 3px 0 rgba(255, 255, 255, 0.8), 0 3px 0 var(--q-wood-dark);
+  border: none;
+  border-radius: var(--r-round);
+  background: transparent;
+  color: var(--ink-soft) !important;
   /* Four tabs share a phone's width: the font shrinks with the screen,
      so "Acessórios" still fits on 320-point phones. */
-  font-size: clamp(10px, 3.2vw, 14px);
+  font-size: clamp(11px, 3.4vw, 15px);
   font-weight: 800;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.01em;
   white-space: nowrap;
   overflow: hidden;
-  transform: rotate(-1deg);
+  transition: background-color 0.15s, color 0.15s;
 }
 
-.i-tab:nth-child(2) { transform: rotate(1deg); }
+.i-tabs .i-tab:hover {
+  background: var(--blush);
+}
 
-.i-tab.i-tab-chosen {
-  border-color: var(--q-rose-dark);
-  background: linear-gradient(180deg, var(--q-candy-top), var(--q-candy-bottom));
-  box-shadow: inset 0 3px 0 rgba(255, 255, 255, 0.45), 0 3px 0 var(--q-rose-dark);
-  color: #fff !important;
-  text-shadow: 0 2px 0 var(--q-rose-dark);
+.i-tabs .i-tab.i-tab-chosen {
+  background: var(--rose);
+  color: var(--white) !important;
 }
 
 .i-hint {
-  align-self: flex-start;
-  margin: 0 0 18px 4px;
-  padding: 6px 12px;
-  border-radius: 8px;
-  color: var(--q-ink-soft);
+  margin: 0 0 16px;
+  color: var(--ink-soft);
   font-size: 15px;
-  transform: rotate(-1deg);
 }
 
 /* ---------------------------------------------------------------- grid */
@@ -72,40 +55,37 @@
   padding: 0;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 22px 14px;
+  gap: 12px;
 }
 
 .i-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  padding: 18px 10px 12px;
-  border-radius: 4px 5px 3px 6px;
+  padding: 14px 10px 12px;
+  border-radius: var(--r-card);
+  background: var(--white);
+  box-shadow: 0 2px 0 var(--rose-line);
   text-align: center;
-  transform: rotate(-1.2deg);
 }
 
-.i-card:nth-child(2n) { transform: rotate(1.3deg); background-color: var(--q-paper-pink); }
-.i-card:nth-child(3n) { transform: rotate(-0.4deg); }
-
-/* What she has on (or out): a glowing pink border and a sparkle. */
+/* What she has on (or out): a lilac ring and a heart in the corner. */
 .i-card.i-out {
-  outline: 4px solid var(--q-rose);
-  outline-offset: -4px;
-  box-shadow: 0 0 16px rgba(255, 120, 170, 0.7), 0 3px 0 rgba(110, 40, 70, 0.18);
+  background: var(--lilac-soft);
+  box-shadow: inset 0 0 0 3px var(--lilac);
 }
 
 .i-card.i-out::after {
-  content: "✦";
+  content: "♥";
   position: absolute;
-  top: -12px;
-  right: -6px;
-  color: #fff;
-  font-size: 24px;
-  text-shadow: 0 0 6px #ff5c9a, 0 0 2px #ff5c9a;
+  top: 8px;
+  right: 10px;
+  color: var(--lilac-deep);
+  font-size: 18px;
+  line-height: 1;
 }
-
 
 .i-name {
   font-size: 16px;
@@ -113,101 +93,77 @@
   line-height: 1.2;
 }
 
-
 .i-action {
   align-self: stretch;
   margin-top: 8px;
-  min-height: 44px !important;
-  padding: 0 10px !important;
-  font-size: 17px !important;
+  min-height: 44px;
+  padding: 0 10px;
+  font-size: 16px;
 }
 
-.i-action:disabled {
-  filter: grayscale(0.4);
-  opacity: 0.6;
-  cursor: default;
-}
-
-/* -------------------------------------------------------- mount button */
-
-/* Big, bottom-right, where a right thumb rests; over the game, so a tap
-   on it never moves the joystick. */
-.i-mount {
-  position: fixed;
-  right: calc(var(--q-safe-right) + 18px);
-  bottom: calc(var(--q-safe-bottom) + 26px);
-  min-width: 128px;
-  min-height: 60px;
-  padding: 0 20px;
-  border: 3px solid var(--q-mint-dark);
-  border-radius: 20px 16px 22px 15px;
-  background: linear-gradient(180deg, var(--q-mint-top), var(--q-mint-bottom));
-  box-shadow: inset 0 3px 0 rgba(255, 255, 255, 0.4), 0 5px 0 var(--q-mint-dark), 0 9px 14px rgba(20, 60, 40, 0.3);
-  color: #fff;
-  font: 800 21px/1 var(--q-font);
-  text-shadow: 0 2px 0 var(--q-mint-dark);
-  transform: rotate(-2deg);
-  touch-action: manipulation;
-  -webkit-tap-highlight-color: transparent;
-  cursor: pointer;
-  z-index: 10;
-  animation: i-bounce 1.6s ease-in-out infinite;
-}
-
-.i-mount.i-mount-off {
-  border-color: var(--q-rose-dark);
-  background: linear-gradient(180deg, var(--q-candy-top), var(--q-candy-bottom));
-  box-shadow: inset 0 3px 0 rgba(255, 255, 255, 0.45), 0 5px 0 var(--q-rose-dark), 0 9px 14px rgba(80, 20, 50, 0.3);
-  text-shadow: 0 2px 0 var(--q-rose-dark);
-  animation: none;
-}
-
-.i-mount:active {
-  translate: 0 4px;
-}
-
-.i-mount:focus-visible {
-  outline: 3px dashed var(--q-rose-dark);
-  outline-offset: 3px;
-}
-
-@keyframes i-bounce {
-  0%, 100% { transform: rotate(-2deg) translateY(0); }
-  50% { transform: rotate(-2deg) translateY(-5px); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .i-mount {
-    animation: none;
-  }
-}
-
-/* ------------------------------------------------- pictures and doors */
-
-/* An item's picture, rendered by the game itself. */
+/* An item's picture, rendered by the game itself, on a soft round spot. */
 .i-picture {
   display: block;
   width: 96px;
   height: 96px;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--blush) 55%, transparent 70%);
   object-fit: contain;
 }
 
 .i-empty {
   grid-column: 1 / -1;
-  padding: 14px;
-  border-radius: 6px;
+  padding: 18px;
+  border-radius: var(--r-card);
+  background: var(--white);
   text-align: center;
-  color: var(--q-ink-soft);
+  color: var(--ink-soft);
+}
+
+/* ---------------------------------------------- buttons over the game */
+
+/* Big, bottom-right, where a right thumb rests; over the game, so a tap
+   on it never moves the joystick. Mint when there is something to do
+   ("Subir!"), rose for the rest. */
+.i-mount {
+  position: fixed;
+  right: calc(var(--safe-right) + 18px);
+  bottom: calc(var(--safe-bottom) + 26px);
+  min-width: 128px;
+  min-height: 60px;
+  padding: 0 24px;
+  border: none;
+  border-radius: var(--r-round);
+  background: linear-gradient(180deg, var(--mint), var(--mint-low));
+  box-shadow: 0 4px 0 var(--mint-deep), var(--lift);
+  color: var(--white) !important;
+  font-size: 20px;
+  font-weight: 800;
+  z-index: 10;
+  /* Pops in once when it appears, to be noticed; then it stays still. */
+  animation: q-pop 0.4s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+
+.i-mount.i-mount-off, .i-door {
+  background: linear-gradient(180deg, var(--rose), var(--rose-low));
+  box-shadow: 0 4px 0 var(--rose-deep), var(--lift);
+}
+
+.i-mount:hover {
+  filter: brightness(1.06);
+}
+
+.i-mount:active {
+  transform: translateY(3px);
 }
 
 /* The door button: same place as the mount button, lifted above it when
    both show. */
 .i-door.i-door-raised {
-  bottom: calc(var(--q-safe-bottom) + 104px);
+  bottom: calc(var(--safe-bottom) + 104px);
 }
 
-.q-open-quests .i-door, .q-open-inventory .i-door,
-.q-open-house .q-hud, .q-open-house .i-mount {
+.q-open-quests .i-door, .q-open-inventory .i-door {
   display: none;
 }
 
@@ -219,9 +175,9 @@
   left: 0;
   width: 100%;
   height: 58%;
-  padding-top: 10px;
-  border-left: none;
-  border-top: 6px solid var(--q-wood-dark);
+  padding: 14px calc(var(--safe-right) + 18px) 0 calc(var(--safe-left) + 18px);
+  border-radius: var(--r-sheet) var(--r-sheet) 0 0;
+  box-shadow: 0 -10px 30px rgba(122, 32, 82, 0.18);
   transform: translateY(105%);
 }
 
@@ -230,51 +186,39 @@
     left: auto;
     width: 440px;
     height: 100%;
-    border-top: none;
-    border-left: 6px solid var(--q-wood-dark);
+    border-radius: var(--r-sheet) 0 0 var(--r-sheet);
     transform: translateX(105%);
   }
 }
 
-/* At home, over the room: the wardrobe and the button over the table. */
-.h-spot {
-  position: fixed;
-  z-index: 5;
+.h-panel .q-header h2 {
+  flex: 1;
+  min-width: 0;
+  font-size: 22px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.h-wardrobe {
-  border: 3px dashed rgba(255, 255, 255, 0.0);
-  border-radius: 12px;
-  background: transparent;
-  cursor: pointer;
-}
-
-.h-wardrobe:hover, .h-wardrobe:focus-visible, .h-wardrobe.h-spot-chosen {
-  border-color: rgba(255, 255, 255, 0.9);
-}
-
-.h-spot-tag {
-  position: absolute;
-  left: 50%;
-  bottom: 100%;
-  padding: 3px 8px;
-  border-radius: 8px;
-  font-size: 13px;
+.h-coins {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 36px;
+  padding: 0 12px 0 8px;
+  border-radius: var(--r-round);
+  background: var(--white);
   font-weight: 800;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  transform: translate(-50%, -4px) rotate(-2deg);
 }
 
-.h-table {
+.h-leave {
+  flex: none;
   min-height: 44px;
-  padding: 0 16px;
+  padding: 0 18px;
   font-size: 16px;
-  white-space: nowrap;
-  transform: translate(-50%, -100%);
-}
-
-.h-table.h-spot-chosen {
-  filter: brightness(1.1);
 }
 
 .h-back {
@@ -282,38 +226,25 @@
   margin-bottom: 14px;
 }
 
-.h-coins {
-  padding: 4px 10px;
-  border-radius: 8px;
-  font-weight: 800;
-}
-
-.h-leave {
-  min-height: 44px;
-  padding: 0 18px;
-}
-
 .h-section {
   margin-bottom: 22px;
 }
 
 .h-title {
-  display: inline-block;
-  margin: 0 0 12px;
-  padding: 4px 12px;
-  border-radius: 6px;
+  margin: 0 0 10px;
   font-size: 18px;
-  transform: rotate(-1deg);
+  font-weight: 900;
+  color: var(--rose-deep);
 }
 
 .h-price, .h-owned, .h-level, .h-happy {
   font-size: 14px;
   font-weight: 800;
-  color: var(--q-ink-soft);
+  color: var(--ink-soft);
 }
 
 .h-happy {
-  color: var(--q-rose-dark);
+  color: var(--rose-deep);
   letter-spacing: 2px;
 }
 
@@ -329,6 +260,7 @@
   align-self: auto;
 }
 
+/* Her room's nine spots. */
 .h-slots {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -341,28 +273,35 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 3px dashed var(--q-wood-dark);
-  border-radius: 10px;
   padding: 0;
+  border: 2px dashed var(--rose-line);
+  border-radius: var(--r-card);
+  background: rgba(255, 255, 255, 0.6);
+}
+
+.h-slot:hover {
+  background: var(--white);
 }
 
 .h-slot .i-picture {
   width: 80%;
   height: 80%;
+  background: none;
 }
 
 .h-slot.h-slot-full {
   border-style: solid;
+  background: var(--white);
 }
 
 .h-slot.h-slot-chosen {
-  border-color: var(--q-rose-dark);
-  box-shadow: 0 0 12px rgba(255, 120, 170, 0.8);
+  border: 3px solid var(--lilac);
+  background: var(--lilac-soft);
 }
 
 .h-slot-empty {
-  font-size: 30px;
-  color: var(--q-ink-soft);
+  font-size: 28px;
+  color: var(--ink-soft);
 }
 
 .h-swatches {
@@ -375,18 +314,70 @@
 .h-swatch {
   width: 30px;
   height: 30px;
-  border: 3px solid #fff;
-  border-radius: 50%;
-  box-shadow: 0 0 0 2px var(--q-wood-dark);
   padding: 0;
+  border: 3px solid var(--white);
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--rose-line);
 }
 
 .h-swatch.h-swatch-chosen {
-  box-shadow: 0 0 0 3px var(--q-rose-dark);
+  box-shadow: 0 0 0 3px var(--lilac-deep);
 }
 
-.h-panel .q-header h2 {
-  font-size: 20px;
-  padding: 6px 16px 8px;
+/* At home, over the room: the wardrobe itself, and the button over the
+   table. */
+.h-spot {
+  position: fixed;
+  z-index: 5;
+}
+
+.h-wardrobe {
+  padding: 0;
+  border: 3px dashed transparent;
+  border-radius: var(--r-card);
+  background: transparent;
+}
+
+.h-wardrobe:hover, .h-wardrobe:focus-visible, .h-wardrobe.h-spot-chosen {
+  border-color: var(--white);
+}
+
+.h-spot-tag {
+  position: absolute;
+  left: 50%;
+  bottom: 100%;
+  padding: 4px 12px;
+  border-radius: var(--r-round);
+  background: var(--white);
+  box-shadow: var(--lift);
+  font-size: 14px;
+  font-weight: 800;
   white-space: nowrap;
+  transform: translate(-50%, -6px);
+}
+
+.h-table {
+  min-height: 44px;
+  padding: 0 18px;
+  font-size: 16px;
+  white-space: nowrap;
+  transform: translate(-50%, -100%);
+}
+
+.h-table:active {
+  transform: translate(-50%, calc(-100% + 3px));
+}
+
+.h-table.h-spot-chosen {
+  background: var(--lilac-deep);
+  box-shadow: 0 4px 0 #3f2a80;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .i-mount {
+    animation: none;
+  }
+  .i-tabs .i-tab {
+    transition: none;
+  }
 }

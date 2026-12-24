@@ -1,371 +1,33 @@
-/* The quest menu (web/babygame_quests.js), styled like a handmade game
-   board: a pink-stained wooden panel, quests on taped paper notes, chunky
-   candy buttons glued on a little crooked, and sparkles.
+/* The quest menu (web/babygame_quests.js), on the shared look in ui.css:
+   each quest a white card, the form one sheet of its own. */
 
-   Textures are SVG noise filters in data URLs, so there are no image files
-   to download. Big touch targets (44 px and up), room for the iPhone's
-   notch, and no animation for people who ask for reduced motion. */
-:root {
-  --q-ink: #3b1f30;
-  --q-ink-soft: #6b4459;
-  --q-paper: #fffaf2;
-  --q-paper-pink: #ffeef4;
-  --q-rose: #c2306b;
-  --q-rose-dark: #8f1d4c;
-  --q-candy-top: #e75890;
-  --q-candy-bottom: #d43c77;
-  --q-mint-top: #2e9659;
-  --q-mint-bottom: #1f7a47;
-  --q-mint-dark: #135331;
-  --q-wood: #e7a1b5;
-  --q-wood-dark: #9c4f68;
-  --q-gold: #9a6700;
-  --q-safe-top: env(safe-area-inset-top, 0px);
-  --q-safe-right: env(safe-area-inset-right, 0px);
-  --q-safe-bottom: env(safe-area-inset-bottom, 0px);
-
-  /* Wood grain: noise stretched along x, tinted rose-brown. */
-  --q-grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='480' height='240'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='0.006 0.11' numOctaves='3' seed='5'/><feColorMatrix values='0 0 0 0 0.45  0 0 0 0 0.16  0 0 0 0 0.26  0 0 0 0.6 0'/></filter><rect width='100%' height='100%' filter='url(%23g)'/></svg>");
-  /* Paper fibers: fine noise, barely there. */
-  --q-fibers: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='p'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' seed='3'/><feColorMatrix values='0 0 0 0 0.55  0 0 0 0 0.35  0 0 0 0 0.4  0 0 0 0.09 0'/></filter><rect width='100%' height='100%' filter='url(%23p)'/></svg>");
-  --q-font: ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", "Nunito", system-ui, sans-serif;
-}
-
-.q-hud, .q-panel, .q-toast, .q-burst {
-  font: 600 16px/1.35 var(--q-font);
-  color: var(--q-ink);
-  -webkit-tap-highlight-color: transparent;
-}
-
-.q-hud, .q-panel, .q-toast, .q-backdrop {
-  touch-action: manipulation;
-}
-
-.q-hud button, .q-panel button {
-  font: inherit;
-  color: inherit;
-  cursor: pointer;
-}
-
-[hidden] {
-  display: none !important;
-}
-
-.q-open:focus-visible, .q-panel button:focus-visible, .q-input:focus-visible {
-  outline: 3px dashed var(--q-rose-dark);
-  outline-offset: 3px;
-}
-
-/* ------------------------------------------------------------ textures */
-
-.q-wood {
-  background-color: var(--q-wood);
-  background-image:
-    /* Plank seams. */
-    repeating-linear-gradient(180deg, transparent 0 86px, rgba(110, 40, 70, 0.35) 86px 88px, rgba(255, 255, 255, 0.25) 88px 89px, transparent 89px 90px),
-    var(--q-grain),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.12), rgba(120, 40, 70, 0.12));
-}
-
-.q-paper {
-  background-color: var(--q-paper);
-  background-image: var(--q-fibers);
-  box-shadow: 0 3px 0 rgba(110, 40, 70, 0.18), 0 8px 14px rgba(80, 20, 50, 0.22);
-}
-
-/* A strip of washi tape across the top edge. */
-.q-taped {
-  position: relative;
-}
-
-.q-taped::before {
-  content: "";
-  position: absolute;
-  top: -10px;
-  left: 50%;
-  width: 72px;
-  height: 20px;
-  transform: translateX(-50%) rotate(-3deg);
-  background: repeating-linear-gradient(45deg, rgba(255, 160, 195, 0.8) 0 6px, rgba(255, 210, 226, 0.8) 6px 12px);
-  box-shadow: 0 1px 2px rgba(80, 20, 50, 0.15);
-  pointer-events: none;
-}
-
-/* ------------------------------------------------------------ currency */
-
-/* The bunny icon sits in a line of text and scales with its font. */
-.q-bunny {
-  display: inline-block;
-  width: 1.3em;
-  height: 1.3em;
-  vertical-align: -0.3em;
-  flex: none;
-}
-
-.q-bunny svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-}
-
-/* On the pink and green candy buttons, a white rim keeps it visible. */
-.q-done .q-bunny, .q-toast .q-bunny {
-  filter: drop-shadow(0 0 1.5px #fff) drop-shadow(0 0 1px #fff);
-}
-
-/* ------------------------------------------------------------ sparkles */
-
-.q-sparkle {
-  position: absolute;
-  color: #fff;
-  font-size: var(--size, 14px);
-  line-height: 1;
-  text-shadow: 0 0 6px #ff9ec4, 0 0 2px #ff5c9a;
-  pointer-events: none;
-  animation: q-twinkle var(--speed, 2.4s) ease-in-out var(--delay, 0s) infinite;
-}
-
-@keyframes q-twinkle {
-  0%, 100% { opacity: 0.15; transform: scale(0.6) rotate(0deg); }
-  50% { opacity: 1; transform: scale(1.1) rotate(20deg); }
-}
-
-/* Glitter scattered over the board, behind the notes. */
-.q-glitter {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  pointer-events: none;
-}
-
-.q-glitter .q-sparkle {
-  text-shadow: 0 0 5px rgba(255, 255, 255, 0.9);
-  opacity: 0.5;
-}
-
-.q-panel > .q-header, .q-panel > .q-view {
-  position: relative;
-}
-
-/* The burst when a quest is completed: stars and hearts fly out. */
-.q-burst {
-  position: fixed;
-  left: 50%;
-  top: 45%;
-  width: 0;
-  height: 0;
-  pointer-events: none;
-  z-index: 50;
-}
-
-.q-burst span {
-  position: absolute;
-  font-size: var(--size, 22px);
-  color: var(--color, #ff5c9a);
-  text-shadow: 0 0 6px rgba(255, 255, 255, 0.9);
-  animation: q-fly 1.1s cubic-bezier(0.2, 0.7, 0.3, 1) forwards;
-}
-
-@keyframes q-fly {
-  0% { opacity: 1; transform: translate(-50%, -50%) scale(0.3) rotate(0deg); }
-  70% { opacity: 1; }
-  100% { opacity: 0; transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) scale(1.2) rotate(var(--spin)); }
-}
-
-/* ------------------------------------------------------- top-right HUD */
-
-.q-hud {
-  position: fixed;
-  top: calc(var(--q-safe-top) + 12px);
-  right: calc(var(--q-safe-right) + 12px);
+.q-summaries {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  z-index: 10;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 18px;
 }
 
-/* The bunny count on a little paper tag. */
-.q-coins {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 42px;
-  padding: 0 14px;
-  border: 3px solid var(--q-wood-dark);
-  border-radius: 14px 10px 14px 9px;
-  transform: rotate(-3deg);
-  font-size: 18px;
-  font-weight: 800;
-  font-variant-numeric: tabular-nums;
-}
-
-/* A round wooden badge with a pink ring. */
-.q-open {
-  position: relative;
-  width: 58px;
-  height: 58px;
-  border: 4px solid var(--q-rose-dark);
-  border-radius: 50%;
-  box-shadow: inset 0 0 0 4px #ffc6da, 0 4px 0 var(--q-rose-dark), 0 8px 14px rgba(80, 20, 50, 0.3);
-  font-size: 26px;
-  transform: rotate(4deg);
-  transition: transform 0.12s;
-}
-
-.q-open:active {
-  transform: rotate(4deg) translateY(3px);
-  box-shadow: inset 0 0 0 4px #ffc6da, 0 1px 0 var(--q-rose-dark);
-}
-
-.q-badge {
-  position: absolute;
-  top: -8px;
-  right: -8px;
-  min-width: 24px;
-  height: 24px;
-  padding: 0 6px;
-  box-sizing: border-box;
-  border: 2px solid #fff;
-  border-radius: 12px;
-  background: var(--q-rose);
-  color: #fff;
-  font-size: 13px;
-  font-weight: 800;
-  line-height: 20px;
-  text-align: center;
-  transform: rotate(-4deg);
-}
-
-/* --------------------------------------------------------------- panel */
-
-.q-backdrop {
-  position: fixed;
-  inset: 0;
-  background: radial-gradient(circle at 70% 30%, rgba(255, 170, 205, 0.35), rgba(70, 20, 45, 0.45));
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.2s;
-  z-index: 20;
-}
-
-.q-backdrop.q-visible {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.q-panel {
-  position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: min(420px, 100%);
-  display: flex;
-  flex-direction: column;
-  box-sizing: border-box;
-  padding: calc(var(--q-safe-top) + 10px) calc(var(--q-safe-right) + 16px) 0 16px;
-  border-left: 6px solid var(--q-wood-dark);
-  box-shadow: -6px 0 24px rgba(80, 20, 50, 0.35), inset 0 0 40px rgba(110, 30, 60, 0.25);
-  transform: translateX(105%);
-  visibility: hidden;
-  transition: transform 0.3s cubic-bezier(0.3, 1.3, 0.5, 1), visibility 0s 0.3s;
-  z-index: 30;
-}
-
-.q-panel.q-visible {
-  transform: none;
-  visibility: visible;
-  transition: transform 0.3s cubic-bezier(0.3, 1.3, 0.5, 1);
-}
-
-.q-header {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 6px;
-}
-
-/* The title on a hanging sign, nailed at both ends. */
-.q-header h2 {
-  position: relative;
-  margin: 6px 0 4px;
-  padding: 8px 26px 10px;
-  border: 3px solid var(--q-wood-dark);
-  border-radius: 10px 14px 9px 13px;
-  font-size: 26px;
-  font-weight: 900;
-  letter-spacing: 0.5px;
-  color: var(--q-rose-dark);
-  transform: rotate(-2.5deg);
-}
-
-.q-header h2::before, .q-header h2::after {
-  content: "";
-  position: absolute;
-  top: 50%;
-  width: 8px;
-  height: 8px;
-  margin-top: -4px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 35%, #fff, #b98a9b 60%, #6b3a4e);
-}
-
-.q-header h2::before { left: 8px; }
-.q-header h2::after { right: 8px; }
-
-.q-close {
-  width: 46px;
-  height: 46px;
-  border: 3px solid var(--q-rose-dark);
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, #ffd9e6, #f4a3c0);
-  box-shadow: 0 3px 0 var(--q-rose-dark);
-  color: var(--q-rose-dark) !important;
-  font-size: 18px;
-  font-weight: 900;
-  transform: rotate(6deg);
-}
-
-.q-close:active {
-  transform: rotate(6deg) translateY(3px);
-  box-shadow: none;
-}
-
-.q-view {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  -webkit-overflow-scrolling: touch;
-  padding: 14px 4px calc(var(--q-safe-bottom) + 20px);
-}
-
-/* The bunny total on a small tag. */
 .q-summary {
-  align-self: flex-start;
-  margin: 0 0 18px 6px;
+  margin: 0;
   padding: 6px 14px;
-  border-radius: 8px;
-  transform: rotate(1.5deg);
-  color: var(--q-ink);
+  border-radius: var(--r-round);
+  background: var(--white);
   font-variant-numeric: tabular-nums;
 }
 
-/* How much of the land is open, under the bunny total. */
+/* How much of the land is open: lilac, the color of what is chosen. */
 .q-area {
-  margin-top: -8px;
-  transform: rotate(-1deg);
+  background: var(--lilac-soft);
+  color: var(--lilac-deep);
 }
 
 .q-empty {
-  margin: 18px 6px;
-  padding: 22px 18px 18px;
-  border-radius: 4px;
-  color: var(--q-ink-soft);
-  transform: rotate(-1deg);
+  margin: 8px 0;
+  padding: 18px 20px;
+  border-radius: var(--r-card);
+  background: var(--white);
+  color: var(--ink-soft);
 }
 
 /* ---------------------------------------------------------------- list */
@@ -376,39 +38,41 @@
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 12px;
 }
 
-/* Each quest is a taped note, each one a little crooked. */
 .q-item {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
-  padding: 16px 14px 12px;
-  border-radius: 3px 4px 3px 5px;
-  transform: rotate(-1deg);
+  padding: 12px 14px;
+  border-radius: var(--r-card);
+  background: var(--white);
+  box-shadow: 0 2px 0 var(--rose-line);
 }
 
-.q-item:nth-child(2n) { transform: rotate(1.1deg); background-color: var(--q-paper-pink); }
-.q-item:nth-child(3n) { transform: rotate(-0.4deg); }
-.q-item:nth-child(5n) { transform: rotate(0.6deg); }
-.q-item:nth-child(2n)::before { transform: translateX(-30%) rotate(4deg); }
+/* Waiting for "Feito!": the card tints so the choice is clear. */
+.q-item.q-confirming {
+  background: var(--rose-soft);
+}
 
-/* A hand-drawn circle to tick. */
 .q-check {
   flex: none;
-  width: 46px;
-  height: 46px;
-  border: 3px solid var(--q-rose);
-  border-radius: 52% 46% 55% 45% / 47% 55% 44% 53%;
-  background: #fff;
-  box-shadow: inset 0 -3px 0 rgba(194, 48, 107, 0.15);
-  transition: transform 0.12s;
+  width: 44px;
+  height: 44px;
+  border: 3px solid var(--rose);
+  border-radius: 50%;
+  background: var(--white);
+  transition: transform 0.12s, background-color 0.12s;
+}
+
+.q-check:hover {
+  background: var(--rose-soft);
 }
 
 .q-check:active {
-  transform: scale(0.9) rotate(-8deg);
+  transform: scale(0.88);
 }
 
 .q-item-main {
@@ -420,6 +84,7 @@
   gap: 3px;
   padding: 2px 0;
   border: none;
+  border-radius: var(--r-field);
   background: transparent;
   text-align: left;
 }
@@ -434,11 +99,11 @@
   display: flex;
   gap: 12px;
   font-size: 15px;
-  color: var(--q-ink-soft);
+  color: var(--ink-soft);
 }
 
 .q-stars {
-  color: var(--q-gold);
+  color: var(--gold);
   letter-spacing: 1px;
 }
 
@@ -449,97 +114,55 @@
   margin-top: 4px;
 }
 
-/* ------------------------------------------------------------- buttons */
-
-/* Candy buttons: a glossy top, a solid edge below, pressed on tap. */
-.q-primary, .q-done, .q-secondary, .q-not-yet {
-  position: relative;
-  min-height: 52px;
-  padding: 0 20px;
-  border-radius: 16px 13px 17px 12px;
-  font-size: 19px;
-  font-weight: 800;
-  transition: transform 0.1s, box-shadow 0.1s;
-}
-
-.q-primary {
-  border: 3px solid var(--q-rose-dark);
-  background: linear-gradient(180deg, var(--q-candy-top), var(--q-candy-bottom));
-  box-shadow: inset 0 3px 0 rgba(255, 255, 255, 0.45), 0 5px 0 var(--q-rose-dark), 0 9px 14px rgba(80, 20, 50, 0.3);
-  color: #fff !important;
-  text-shadow: 0 2px 0 var(--q-rose-dark);
-  transform: rotate(-1.5deg);
-}
-
-.q-done {
+.q-confirm-row .q-done {
   flex: 1;
-  border: 3px solid var(--q-mint-dark);
-  background: linear-gradient(180deg, var(--q-mint-top), var(--q-mint-bottom));
-  box-shadow: inset 0 3px 0 rgba(255, 255, 255, 0.4), 0 5px 0 var(--q-mint-dark);
-  color: #fff !important;
-  text-shadow: 0 2px 0 var(--q-mint-dark);
-  transform: rotate(-1deg);
-}
-
-.q-secondary, .q-not-yet {
-  border: 3px solid var(--q-wood-dark);
-  background: linear-gradient(180deg, #fff, #ffe6ef);
-  box-shadow: inset 0 3px 0 rgba(255, 255, 255, 0.8), 0 5px 0 var(--q-wood-dark);
-  transform: rotate(1.2deg);
 }
 
 .q-not-yet {
   font-size: 16px;
 }
 
-.q-primary:active, .q-done:active, .q-secondary:active, .q-not-yet:active {
-  translate: 0 4px;
-  box-shadow: inset 0 3px 0 rgba(255, 255, 255, 0.4), 0 1px 0 var(--q-rose-dark);
-}
-
-.q-primary:disabled {
-  filter: grayscale(0.6);
-  opacity: 0.55;
-  cursor: default;
-  translate: none;
-}
-
 .q-new {
   flex: none;
-  margin: 26px 10px 0;
+  margin: 24px 0 0;
   min-height: 58px;
-  font-size: 21px;
-  transform: rotate(1deg);
+  font-size: 20px;
 }
 
+/* Quiet on purpose: deleting is the action nobody should hit by mistake. */
 .q-danger {
-  margin-top: 30px;
-  padding: 8px 18px;
+  margin-top: 26px;
+  min-height: 44px;
+  padding: 0 18px;
   align-self: center;
-  border: 2px dashed var(--q-rose-dark);
-  border-radius: 12px;
-  background: rgba(255, 250, 242, 0.85);
-  color: var(--q-rose-dark) !important;
+  border: none;
+  border-radius: var(--r-round);
+  background: transparent;
+  color: var(--rose-deep) !important;
   font-weight: 800;
-  transform: rotate(-2deg);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.q-danger:hover {
+  background: var(--rose-soft);
 }
 
 /* ---------------------------------------------------------------- form */
 
-/* The form is one big taped sheet of paper. */
 .q-form {
   flex: 0 1 auto;
-  margin: 10px 4px 0;
-  padding: 22px 18px 22px;
-  border-radius: 4px 6px 3px 5px;
-  transform: rotate(-0.6deg);
+  margin: 8px 0 0;
+  padding: 22px 18px;
+  border-radius: var(--r-card);
+  background: var(--white);
 }
 
 .q-form-heading {
   margin: 0 0 14px;
   font-size: 22px;
   font-weight: 900;
-  color: var(--q-rose-dark);
+  color: var(--rose-deep);
 }
 
 .q-label {
@@ -552,73 +175,61 @@
   box-sizing: border-box;
   width: 100%;
   min-height: 52px;
-  padding: 0 14px;
-  border: 3px dashed #e3a2bb;
-  border-radius: 12px;
-  background: #fff;
-  color: var(--q-ink);
-  font: 600 18px var(--q-font);
+  padding: 0 16px;
+  border: 2px solid var(--rose-line);
+  border-radius: var(--r-field);
+  background: var(--blush);
+  color: var(--ink);
+  font: 600 18px var(--font);
+}
+
+.q-input::placeholder {
+  color: #a57a96;
 }
 
 .q-input:focus {
-  border-style: solid;
-  border-color: var(--q-rose);
-  outline: none;
-  box-shadow: 0 0 0 4px rgba(242, 112, 159, 0.25);
+  border-color: var(--rose);
+  background: var(--white);
 }
 
 .q-hint {
   min-height: 20px;
   margin: 6px 2px 14px;
   font-size: 14px;
-  color: var(--q-ink-soft);
+  color: var(--ink-soft);
 }
 
 .q-hint-error {
-  color: var(--q-rose-dark);
+  color: var(--rose-deep);
   font-weight: 800;
 }
 
 .q-star-choices {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .q-star-choice {
-  position: relative;
   display: flex;
   align-items: center;
   gap: 12px;
   min-height: 54px;
-  padding: 0 14px;
-  border: 3px solid #efc3d3;
-  border-radius: 14px 10px 13px 11px;
-  background: #fff;
-  box-shadow: 0 3px 0 #efc3d3;
+  padding: 0 16px;
+  border: 2px solid var(--rose-soft);
+  border-radius: var(--r-field);
+  background: var(--white);
   text-align: left;
-  transform: rotate(0.8deg);
-  transition: transform 0.12s;
+  transition: background-color 0.12s, border-color 0.12s;
 }
 
-.q-star-choice:nth-child(2) { transform: rotate(-0.9deg); }
-.q-star-choice:nth-child(3) { transform: rotate(0.5deg); }
+.q-star-choice:hover {
+  background: var(--blush);
+}
 
 .q-star-choice.q-chosen {
-  border-color: var(--q-rose);
-  background: linear-gradient(180deg, #fff2f7, #ffd7e5);
-  box-shadow: 0 3px 0 var(--q-rose), 0 0 14px rgba(255, 120, 170, 0.55);
-  transform: rotate(-1.5deg) scale(1.03);
-}
-
-.q-star-choice.q-chosen::after {
-  content: "✦";
-  position: absolute;
-  top: -10px;
-  right: -6px;
-  color: #fff;
-  font-size: 22px;
-  text-shadow: 0 0 6px #ff5c9a, 0 0 2px #ff5c9a;
+  border-color: var(--lilac);
+  background: var(--lilac-soft);
 }
 
 .q-star-label {
@@ -626,7 +237,7 @@
 }
 
 .q-star-reward {
-  color: var(--q-ink-soft);
+  color: var(--ink-soft);
   font-variant-numeric: tabular-nums;
 }
 
@@ -638,51 +249,11 @@
 
 .q-form-buttons > * {
   flex: 1;
+  padding: 0 12px;
 }
-
-/* --------------------------------------------------------------- toast */
-
-/* A ribbon banner with notched ends. */
-.q-toast {
-  position: fixed;
-  left: 50%;
-  bottom: calc(var(--q-safe-bottom) + 28px);
-  /* Positioned at left: 50%, it would otherwise shrink to half the screen. */
-  width: max-content;
-  max-width: min(360px, calc(100vw - 40px));
-  box-sizing: border-box;
-  padding: 12px 34px 14px;
-  background: linear-gradient(180deg, var(--q-candy-top), var(--q-candy-bottom));
-  color: #fff;
-  font-size: 18px;
-  font-weight: 800;
-  text-align: center;
-  text-shadow: 0 2px 0 var(--q-rose-dark);
-  clip-path: polygon(0 0, 100% 0, 94% 50%, 100% 100%, 0 100%, 6% 50%);
-  filter: drop-shadow(0 4px 0 var(--q-rose-dark));
-  transform: translate(-50%, 24px) rotate(-2deg);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.2s, transform 0.25s cubic-bezier(0.3, 1.5, 0.5, 1);
-  z-index: 40;
-}
-
-.q-toast.q-visible {
-  opacity: 1;
-  transform: translate(-50%, 0) rotate(-2deg);
-}
-
-/* ------------------------------------------------------ reduced motion */
 
 @media (prefers-reduced-motion: reduce) {
-  .q-panel, .q-panel.q-visible, .q-backdrop, .q-toast, .q-open, .q-check, .q-star-choice {
+  .q-check, .q-star-choice {
     transition: none;
-  }
-  .q-sparkle {
-    animation: none;
-    opacity: 0.8;
-  }
-  .q-burst {
-    display: none;
   }
 }

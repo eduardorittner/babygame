@@ -32,7 +32,7 @@ crates/core/   babygame-core: the game. Deterministic, no dependencies, no float
   tests/           golden-hash determinism tests + seeded fault simulation
 crates/game/   babygame: the platform shell. macroquad, touch, localStorage, drawing.
 assets/        3D models in glTF 2.0 (open format, see "Models" below)
-web/           index.html, storage, quest-menu and inventory plugins, PWA manifest, service worker, icons
+web/           index.html, storage, shared UI + HUD words (babygame_ui.js, ui.css), quest-menu and inventory plugins, PWA manifest, service worker, icons
 xtask/         cargo xtask assets: generates the models in assets/ from code
 scripts/       check.sh (all CI checks), build-web.sh (-> dist/), serve.sh (phone over Wi-Fi)
 ```
